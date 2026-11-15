@@ -1,56 +1,86 @@
 #!/usr/bin/env python3
-"""UserPromptSubmit hook: surface docs/context/INDEX.md lines that match the prompt.
+"""UserPromptSubmit: inject the docs/context/INDEX.md lines that match the prompt.
 
-Reads the hook JSON on stdin, finds the nearest docs/context/INDEX.md at or above
-cwd, and prints index lines sharing 2+ meaningful words with the prompt. Stdout
-is added to the model's context. Never blocks a prompt: any error exits 0 silently.
+Index lines are "trigger -> doc". Score each line by how many distinct
+prompt keywords it contains; print the top few as context. Prints nothing
+when nothing matches, so short prompts ("check in") cost zero tokens.
 """
-import json
-import re
-import sys
-from pathlib import Path
+import json, os, re, sys
 
-MIN_SHARED_WORDS = 2
-MAX_LINES = 5
-STOPWORDS = {
-    "the", "and", "for", "with", "that", "this", "from", "have", "has", "not",
-    "are", "was", "but", "you", "your", "can", "all", "any", "how", "why",
-    "what", "when", "into", "out", "use", "using", "doc", "docs", "context",
-}
-
-
-def words(text: str) -> set[str]:
-    return {w for w in re.findall(r"[a-z0-9]{3,}", text.lower()) if w not in STOPWORDS}
+MAX_LINES = 6
+MIN_SCORE = 2          # distinct keyword hits a line needs
+STOP = set("""about above after again also always another anything around because
+before being below between could does doing done each even every first from have
+having here into just like look looks make maybe more most much need needs only other
+over really right same seems should since some something still such sure than that
+their them then there these they thing things think this those through want were what
+when where which while will with would your yeah okay going doesnt dont cant wont
+lets thats whats theres engram please thanks""".split())
 
 
-def find_index(start: Path) -> Path | None:
-    for d in [start, *start.parents]:
-        candidate = d / "docs" / "context" / "INDEX.md"
-        if candidate.is_file():
-            return candidate
-    return None
+def index_files(cwd):
+    """(repo_name, text) for cwd and its direct subdirs. Prefers origin/main's
+    INDEX.md, so a checkout on an old branch still gets the current index."""
+    import subprocess
+    seen, out = set(), []
+    roots = [cwd]
+    try:
+        roots += [os.path.join(cwd, d) for d in os.listdir(cwd)]
+    except OSError:
+        pass
+    for r in roots:
+        real = os.path.realpath(r)
+        if real in seen or not os.path.isdir(real):
+            continue
+        seen.add(real)
+        text = ""
+        if os.path.exists(os.path.join(real, ".git")):
+            res = subprocess.run(["git", "-C", real, "show", "origin/main:docs/context/INDEX.md"],
+                                 capture_output=True, text=True, timeout=2)
+            text = res.stdout if res.returncode == 0 else ""
+        p = os.path.join(real, "docs", "context", "INDEX.md")
+        if not text and os.path.isfile(p):
+            text = open(p, encoding="utf-8", errors="ignore").read()
+        if text:
+            out.append((os.path.basename(real), text))
+    return out
 
 
-def main() -> None:
-    payload = json.load(sys.stdin)
-    prompt_words = words(payload.get("prompt", ""))
-    index = find_index(Path(payload.get("cwd") or "."))
-    if not prompt_words or index is None:
+def keywords(text):
+    words = re.findall(r"[a-z][a-z0-9_\-]{3,}", text.lower())
+    return {w.strip("-_") for w in words if w not in STOP}
+
+
+def main():
+    data = json.load(sys.stdin)
+    prompt = data.get("prompt") or ""
+    cwd = data.get("cwd") or os.getcwd()
+    # The repo ships its own copy (engram-workspace); don't inject twice.
+    if os.path.realpath(os.path.dirname(__file__)) != os.path.realpath(os.path.join(cwd, ".claude", "hooks")) \
+            and os.path.isfile(os.path.join(cwd, ".claude", "hooks", "context-index-router.py")):
         return
-    hits = [
-        line.strip()
-        for line in index.read_text().splitlines()
-        if line.lstrip().startswith(("-", "*"))
-        and len(words(line) & prompt_words) >= MIN_SHARED_WORDS
-    ]
-    if hits:
-        print(f"Relevant context docs (from {index}):")
-        print("\n".join(hits[:MAX_LINES]))
+    kws = keywords(prompt)
+    if len(kws) < 2:
+        return
+    scored = []
+    for repo, text in index_files(cwd):
+        for line in text.splitlines():
+            if not line.startswith("- ") or "→" not in line:
+                continue
+            low = line.lower()
+            score = sum(1 for k in kws if k in low)
+            if score >= MIN_SCORE:
+                scored.append((score, repo, line.strip()[2:]))
+    if not scored:
+        return
+    scored.sort(key=lambda x: -x[0])
+    print("Context docs that may apply (matched from docs/context/INDEX.md; read the doc before working in this area):")
+    for _, repo, line in scored[:MAX_LINES]:
+        print(f"- [{repo}] {line[:300]}")
 
 
 if __name__ == "__main__":
     try:
         main()
     except Exception:
-        pass  # a routing hint must never block the user's prompt
-    sys.exit(0)
+        pass  # ponytail: never block a prompt on a routing failure
