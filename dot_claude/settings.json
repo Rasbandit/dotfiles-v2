@@ -41,7 +41,7 @@
       "whisper"
     ]
   },
-  "model": "opus",
+  "model": "sonnet",
   "hooks": {
     "PreToolUse": [
       {
@@ -304,5 +304,10 @@
   "switchModelsOnFlag": true,
   "agentPushNotifEnabled": true,
   "skipAutoPermissionPrompt": true,
-  "bypassPermissionsAllowed": true
+  "bypassPermissionsAllowed": true,
+  "modelSettings": {
+    "claude-sonnet-5-5": {
+      "effortLevel": "low"
+    }
+  }
 }
