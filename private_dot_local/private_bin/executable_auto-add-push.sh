@@ -8,12 +8,6 @@ CHEZMOI_DIR="$HOME/.local/share/chezmoi"
 
 cd "$CHEZMOI_DIR"
 
-# --- 0. Recover from a rebase a killed/older run left behind ---
-if [ -d .git/rebase-merge ] || [ -d .git/rebase-apply ]; then
-    git rebase --abort || { notify-send "Chezmoi sync ERROR" "Stuck rebase in $CHEZMOI_DIR, abort failed"; exit 1; }
-    echo "Aborted a leftover rebase."
-fi
-
 REMOTE_BRANCH="origin/main"
 LOCAL_BRANCH="main"
 
@@ -46,7 +40,6 @@ if [ "$LOCAL_COMMIT" = "$REMOTE_COMMIT" ]; then
 elif [ "$LOCAL_COMMIT" = "$BASE_COMMIT" ]; then
     echo "Pulling and rebasing new changes from remote..."
     if ! git pull --rebase origin main; then
-        git rebase --abort 2>/dev/null || true  # never leave the repo mid-rebase; next run retries clean
         notify-send "Chezmoi sync ERROR" "Rebase failed! Resolve manually in $CHEZMOI_DIR"
         exit 1
     fi
@@ -55,7 +48,6 @@ elif [ "$REMOTE_COMMIT" = "$BASE_COMMIT" ]; then
 else
     echo "Branches have diverged! Attempting rebase..."
     if ! git rebase "$REMOTE_BRANCH"; then
-        git rebase --abort 2>/dev/null || true  # never leave the repo mid-rebase; next run retries clean
         notify-send "Chezmoi sync ERROR" "Rebase failed! Resolve manually in $CHEZMOI_DIR"
         exit 1
     fi
@@ -80,7 +72,7 @@ fi
 # --- 4. Apply remote changes + sync watched paths ---
 if [ -n "$(chezmoi diff --no-pager)" ]; then  # not "| grep -q": SIGPIPE + pipefail made this always false
     echo "Changes detected, applying..."
-    if ! chezmoi apply --force --no-tty; then
+    if ! chezmoi apply; then
         notify-send "Chezmoi sync ERROR" "Failed to apply changes! Run 'chezmoi apply -v' to see details."
         exit 1
     fi
