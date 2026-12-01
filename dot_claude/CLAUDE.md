@@ -26,6 +26,7 @@ I run many agents at once and lose track. Every message must make sense on its o
 - **Never run heavy work on this box**: full test suites, app/CI containers, docker compose, cargo/release builds, Qdrant. The box is a shared VM that has crashed from this. Run targeted tests only; verify on CI. A hook blocks the worst offenders.
 
 ## Definition of Done (applies without me asking)
+The built-in `/ship` review step MUST use the `adversarial-review` skill. Merging uses the `merge-green` skill (`/ship` never merges).
 A PR is merge-worthy only when all of these are true:
 1. An adversarial review by a different agent is **posted as a PR comment** (`ADVERSARIAL REVIEW: <APPROVE|REQUEST_CHANGES> @ <sha>`, findings with severity, file:line, and fix SHA or accepted risk).
 2. The reviewer's fixes are applied in the same pass. Fixes touching crypto, auth, sync or data paths get a quick delta check from a fresh agent.
