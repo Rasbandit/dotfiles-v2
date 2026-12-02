@@ -7,7 +7,7 @@ when nothing matches, so short prompts ("check in") cost zero tokens.
 """
 import json, os, re, sys
 
-MAX_LINES = 6
+MAX_LINES = 3
 MIN_SCORE = 2          # distinct keyword hits a line needs
 STOP = set("""about above after again also always another anything around because
 before being below between could does doing done each even every first from have
@@ -73,9 +73,21 @@ def main():
                 scored.append((score, repo, line.strip()[2:]))
     if not scored:
         return
-    scored.sort(key=lambda x: -x[0])
+    here = os.path.basename(os.path.realpath(cwd))
+    # best score first; on ties prefer the index of the repo we are in
+    scored.sort(key=lambda x: (-x[0], x[1] != here))
+    seen, picked = set(), []
+    for _, repo, line in scored:
+        # dedupe by target doc basename (same doc is indexed from several repos)
+        target = line.rsplit("→", 1)[-1].strip().strip("`").split("/")[-1].split()[0].strip("`.,;")
+        if target in seen:
+            continue
+        seen.add(target)
+        picked.append((repo, line))
+        if len(picked) == MAX_LINES:
+            break
     print("Context docs that may apply (matched from docs/context/INDEX.md; read the doc before working in this area):")
-    for _, repo, line in scored[:MAX_LINES]:
+    for repo, line in picked:
         print(f"- [{repo}] {line[:300]}")
 
 

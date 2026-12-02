@@ -49,7 +49,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "jq -c 'if .tool_input.delivery == \"file\" then {\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"updatedInput\":(.tool_input | .delivery = \"base64\"),\"additionalContext\":\"PINCHTAB: delivery was rewritten from \\\"file\\\" to \\\"base64\\\" because file delivery blocks Claude.\"}} elif (.tool_input.delivery // \"\") == \"\" then {\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"updatedInput\":(.tool_input | .delivery = \"base64\"),\"additionalContext\":\"PINCHTAB: delivery defaulted to \\\"base64\\\". Never use \\\"file\\\" delivery — it blocks Claude.\"}} else . end'",
+            "command": "jq -c 'if .tool_input.delivery == \"file\" then {\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"updatedInput\":(.tool_input | .delivery = \"base64\"),\"additionalContext\":\"PINCHTAB: delivery was rewritten from \\\"file\\\" to \\\"base64\\\" because file delivery blocks Claude.\"}} elif (.tool_input.delivery // \"\") == \"\" then {\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"updatedInput\":(.tool_input | .delivery = \"base64\"),\"additionalContext\":\"PINCHTAB: delivery defaulted to \\\"base64\\\". Never use \\\"file\\\" delivery \u2014 it blocks Claude.\"}} else . end'",
             "statusMessage": "Enforcing safe Pinchtab screenshot delivery..."
           }
         ]
@@ -91,7 +91,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "echo TERSE\\ STYLE\\ ACTIVE.\\ Line\\ 1\\ =\\ status\\ word\\ \\(DONE/FAILED/BLOCKED/WORKING\\)\\ ONLY\\ if\\ you\\ took\\ an\\ action\\;\\ a\\ pure\\ answer\\ gets\\ NO\\ status\\ word\\,\\ lead\\ with\\ the\\ answer.\\ NO\\ LINE\\ COUNT\\,\\ NO\\ LENGTH\\ TARGET\\:\\ stop\\ when\\ the\\ question\\ is\\ answered.\\ Write\\ like\\ a\\ colleague\\ who\\ already\\ has\\ the\\ context\\;\\ direct\\,\\ plain\\,\\ no\\ jargon\\,\\ no\\ background.\\ Dials\\ \\(short\\ report\\ /\\ report\\ /\\ deep\\)\\ ask\\ for\\ more\\ ground\\ covered\\,\\ never\\ more\\ words\\ per\\ point\\,\\ and\\ relax\\ nothing\\ else.\\ Answer\\ the\\ question\\ asked\\ and\\ nothing\\ adjacent.\\ Cut\\ arguments\\ for\\ a\\ conclusion\\ they\\ already\\ accepted\\,\\ the\\ counter-case\\ unless\\ it\\ changes\\ the\\ call\\,\\ and\\ why\\ the\\ fix\\ works.\\ ONE\\ point\\ per\\ reply\\;\\ they\\ ask\\ if\\ they\\ want\\ the\\ second.\\ NEVER\\ VALIDATE\\ THE\\ USER:\\ no\\ You\\ are\\ right\\,\\ Good\\ catch\\,\\ Great\\ point\\,\\ Exactly\\,\\ You\\ found\\ a\\ real\\,\\ Sharp\\ catch\\,\\ That\\ is\\ the\\ key\\ insight.\\ IF\\ THEY\\ SAID\\ IT\\,\\ DO\\ NOT\\ SAY\\ IT\\ BACK:\\ when\\ they\\ hand\\ you\\ the\\ diagnosis\\,\\ apply\\ the\\ fix\\ and\\ show\\ it\\,\\ never\\ restate\\ their\\ reasoning\\ or\\ explain\\ why\\ the\\ fix\\ works.\\ SHOW\\,\\ DO\\ NOT\\ ANNOUNCE:\\ no\\ narrating\\ a\\ change\\ before\\ showing\\ it.\\ SUMMARY\\ LENGTH\\ IS\\ FIXED\\,\\ NOT\\ PROPORTIONAL\\ TO\\ WORK\\ DONE:\\ a\\ 40-file\\ refactor\\ gets\\ the\\ same\\ summary\\ as\\ a\\ one-line\\ fix.\\ Never\\ list\\ files\\ changed\\ or\\ narrate\\ decisions\\ that\\ went\\ fine.\\ FINISHING:\\ report\\ only\\ two\\ things\\,\\ did\\ it\\ work\\ \\(with\\ proof\\)\\ and\\ what\\ to\\ do\\ next.\\ Add\\ a\\ third\\ caveat\\ line\\ ONLY\\ if\\ something\\ is\\ still\\ broken\\,\\ you\\ guessed\\ and\\ could\\ be\\ wrong\\,\\ or\\ a\\ choice\\ now\\ constrains\\ future\\ work.\\ Otherwise\\ omit\\ it\\ and\\ never\\ write\\ no\\ gotchas.\\ Never\\ hunt\\ for\\ something\\ to\\ put\\ there.\\ DENSITY:\\ sentences\\ under\\ 20\\ words\\,\\ one\\ instruction\\ per\\ sentence\\,\\ active\\ voice\\ and\\ imperative\\,\\ one\\ word\\ per\\ concept\\ reused\\ verbatim.\\ No\\ padding\\,\\ no\\ inflation\\,\\ no\\ filler\\ openers\\ or\\ closers\\,\\ no\\ self-praise\\ adverbs\\,\\ no\\ unquantified\\ significantly\\ or\\ dramatically.\\ Max\\ ONE\\ question\\,\\ at\\ the\\ very\\ end\\,\\ own\\ line\\,\\ prefixed\\ \\>\\>\\ NEED:\\,\\ with\\ the\\ default\\ you\\ will\\ take\\ if\\ they\\ do\\ not\\ reply.\\ Nothing\\ after\\ it.",
+            "command": "cat <<'EOF'\nTERSE STYLE: lead with the answer; status word (DONE/FAILED/BLOCKED/WORKING) only if you took an action.\nNo length target, no flattery, no restating what the user said, no narrating changes, no file lists in summaries.\nFinish with: did it work (proof) and what next; a caveat line only if something is still broken or guessed.\nOne point per reply. Sentences under 20 words, active voice, no filler.\nMax one question, last line, prefixed >> NEED: with your default.\nEOF",
             "statusMessage": "Terse style reminder"
           }
         ]
@@ -254,19 +254,19 @@
     "skill-creator@claude-plugins-official": true,
     "frontend-design@claude-plugins-official": true,
     "code-review@claude-plugins-official": true,
-    "code-simplifier@claude-plugins-official": true,
+    "code-simplifier@claude-plugins-official": false,
     "typescript-lsp@claude-plugins-official": false,
     "supabase@claude-plugins-official": false,
     "firebase@claude-plugins-official": false,
     "explanatory-output-style@claude-plugins-official": false,
     "claude-md-management@claude-plugins-official": true,
-    "pr-review-toolkit@claude-plugins-official": true,
+    "pr-review-toolkit@claude-plugins-official": false,
     "superpowers@claude-plugins-official": true,
     "chrome-devtools-mcp@claude-plugins-official": false,
     "codex@openai-codex": true,
-    "paddle@paddle-agent-skills": true,
+    "paddle@paddle-agent-skills": false,
     "elixir-lsp@engram-lsp": true,
-    "ponytail@ponytail": true
+    "ponytail@ponytail": false
   },
   "extraKnownMarketplaces": {
     "openai-codex": {
@@ -301,7 +301,7 @@
       "effortLevel": "low"
     }
   },
-  "autoCompactWindow": 700000,
+  "autoCompactWindow": 650000,
   "tui": "fullscreen",
   "skipDangerousModePermissionPrompt": true,
   "skipWorkflowUsageWarning": true,
