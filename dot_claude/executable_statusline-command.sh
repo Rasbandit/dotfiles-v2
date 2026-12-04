@@ -127,7 +127,7 @@ if [ -n "$cwd_raw" ]; then
   fi
 
   if [ -n "$lang_parts" ]; then
-    printf "${SEP}%b" "$lang_parts"
+    printf "${SEP}%b" "${lang_parts# }"
   fi
 fi
 
