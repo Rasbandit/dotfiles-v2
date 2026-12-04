@@ -35,21 +35,19 @@ five_hour_pct=$(echo "$input" | jq -r '.rate_limits.five_hour.used_percentage //
 five_hour_resets=$(echo "$input" | jq -r '.rate_limits.five_hour.resets_at // empty')
 model=$(echo "$input" | jq -r '.model.display_name // empty')
 
-# --- Session duration ---
-session_file="/tmp/claude-session-start-${PPID}"
-if [ ! -f "$session_file" ]; then
-  date +%s > "$session_file"
-fi
-session_start=$(cat "$session_file")
+# --- Claude process uptime (walk up to the claude ancestor) ---
 now_ts=$(date +%s)
-elapsed=$(( now_ts - session_start ))
-elapsed_hrs=$(( elapsed / 3600 ))
-elapsed_mins=$(( (elapsed % 3600) / 60 ))
-if [ "$elapsed_hrs" -gt 0 ]; then
-  session_dur="${elapsed_hrs}h${elapsed_mins}m"
-else
-  session_dur="${elapsed_mins}m"
-fi
+pid=$PPID
+while [ "${pid:-0}" -gt 1 ] && [ "$(ps -o comm= -p "$pid")" != claude ]; do
+  pid=$(ps -o ppid= -p "$pid" | tr -d ' ')
+done
+[ "${pid:-0}" -gt 1 ] || pid=$PPID
+elapsed=$(ps -o etimes= -p "$pid" | tr -d ' ')
+w=$(( elapsed / 604800 )) d=$(( elapsed % 604800 / 86400 )) h=$(( elapsed % 86400 / 3600 ))
+session_dur="$(( elapsed % 3600 / 60 ))M"
+[ "$elapsed" -ge 3600 ] && session_dur="${h}H $session_dur"
+[ "$elapsed" -ge 86400 ] && session_dur="${d}D $session_dur"
+[ "$w" -gt 0 ] && session_dur="${w}W $session_dur"
 
 # Color helpers
 RESET='\033[00m'
@@ -65,8 +63,21 @@ WHITE='\033[01;37m'
 
 SEP="${DIM} | ${RESET}"
 
-# --- Section 1: time + session duration ---
-printf "${CYAN}%s${RESET} ${YELLOW}(%s)${RESET}" "$(date +%H:%M)" "$session_dur"
+# --- Section 1: uptime, redder per day (green, yellow, orange, red) ---
+case $(( elapsed / 86400 )) in
+  0) up_color="$GREEN" ;;
+  1) up_color="$YELLOW" ;;
+  2) up_color='\033[01;38;5;208m' ;;
+  *) up_color="$RED" ;;
+esac
+printf "${up_color}%s${RESET}" "$session_dur"
+
+# Restart hint: the installed binary is not the version this session runs.
+running=$(echo "$input" | jq -r '.version // empty')
+installed=$(basename "$(readlink -f "$HOME/.local/bin/claude")")
+if [ -n "$running" ] && [[ "$installed" =~ ^[0-9]+\. ]] && [ "$running" != "$installed" ]; then
+  printf "${SEP}${BLUE}⟳ restart to update${RESET}"
+fi
 
 # --- Section 2: model name, colored by family (256-color) ---
 if [ -n "$model" ]; then
@@ -191,9 +202,19 @@ if [ -n "$five_hour_pct" ] && awk "BEGIN{exit !($five_hour_pct >= 80)}"; then
   printf "${SEP}${RED}limit:%.0f%%%s${RESET}" "$five_hour_pct" "$reset_str"
 fi
 
-# --- Section 10: weekly rate limit (always shown when reported) ---
-week_pct=$(echo "$input" | jq -r '.rate_limits.seven_day.used_percentage // empty')
-week_resets=$(echo "$input" | jq -r '.rate_limits.seven_day.resets_at // empty')
+# --- Section 10: weekly rate limit (always shown) ---
+# Claude Code sends no rate_limits until the first API response, so cache the
+# newest "resets_at pct" seen by any session; later reset, then higher pct, wins.
+week_cache="${WEEK_CACHE:-$HOME/.claude/week-limit-last}"
+week_live=$(echo "$input" | jq -r '.rate_limits.seven_day | select(.used_percentage != null) | "\(.resets_at // 0) \(.used_percentage)"')
+week_best=$(printf '%s\n' "$week_live" "$(cat "$week_cache" 2>/dev/null)" | grep . | sort -k1,1n -k2,2g | tail -1)
+read -r week_resets week_pct <<< "$week_best"
+[ -n "$week_best" ] && echo "$week_best" > "$week_cache.$$" && mv "$week_cache.$$" "$week_cache"
+# Cached window already reset: nothing used in the new one yet.
+if [ "${week_resets:-0}" -gt 0 ] && [ "$week_resets" -le "$now_ts" ]; then
+  week_pct=0 week_resets=
+fi
+[ "$week_resets" = 0 ] && week_resets=
 if [ -n "$week_pct" ]; then
   if awk "BEGIN{exit !($week_pct >= 80)}"; then
     week_color="$RED"
@@ -209,6 +230,8 @@ if [ -n "$week_pct" ]; then
     proj_color="$DIM"; [ "$proj" -ge 100 ] && proj_color="$RED"
     printf " ${proj_color}~%s%%${RESET}" "$proj"
   fi
+else
+  printf "${SEP}${DIM}week:?${RESET}"
 fi
 
 # --- Section 11: load average + available RAM, each green/yellow/red ---
@@ -217,4 +240,4 @@ free_g=$(awk '/^MemAvailable:/{printf "%.1f", $2/1048576}' /proc/meminfo)
 # load: yellow at half the cores, red at all of them. RAM: yellow under 8G, red under 4G.
 read -r l_lvl f_lvl < <(awk -v l="$load1" -v c="$(nproc)" -v f="$free_g" 'BEGIN{print (l>=c?2:l>=c/2?1:0), (f<4?2:f<8?1:0)}')
 levels=("$GREEN" "$YELLOW" "$RED")
-printf "${SEP}${levels[$l_lvl]}load %s${RESET}${DIM} · ${RESET}${levels[$f_lvl]}%sG free${RESET}" "$load1" "$free_g"
+printf "${SEP}${CYAN}load:${levels[$l_lvl]}%s${RESET}${DIM} · ${RESET}${CYAN}free:${levels[$f_lvl]}%sG${RESET}" "$load1" "$free_g"
