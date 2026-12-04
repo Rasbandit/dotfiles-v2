@@ -84,19 +84,7 @@ if [ -n "$cwd" ]; then
   printf "${SEP}${BLUE}%s${RESET}" "$cwd"
 fi
 
-# --- Section 3: model name, colored by family (256-color) ---
-if [ -n "$model" ]; then
-  case "${model,,}" in
-    *fable*)  model_color='\033[01;38;5;196m' ;; # red
-    *opus*)   model_color='\033[01;38;5;208m' ;; # orange
-    *sonnet*) model_color='\033[01;38;5;220m' ;; # yellow
-    *haiku*)  model_color='\033[01;38;5;157m' ;; # light green
-    *)        model_color="$WHITE" ;;
-  esac
-  printf "${SEP}${model_color}%s${RESET}" "$model"
-fi
-
-# --- Section 4: language versions (only when relevant files exist in cwd) ---
+# --- Section 3: language versions (only when relevant files exist in cwd) ---
 if [ -n "$cwd_raw" ]; then
   lang_parts=""
 
@@ -129,6 +117,18 @@ if [ -n "$cwd_raw" ]; then
   if [ -n "$lang_parts" ]; then
     printf "${SEP}%b" "${lang_parts# }"
   fi
+fi
+
+# --- Section 4: model name, colored by family (256-color) ---
+if [ -n "$model" ]; then
+  case "${model,,}" in
+    *fable*)  model_color='\033[01;38;5;196m' ;; # red
+    *opus*)   model_color='\033[01;38;5;208m' ;; # orange
+    *sonnet*) model_color='\033[01;38;5;220m' ;; # yellow
+    *haiku*)  model_color='\033[01;38;5;157m' ;; # light green
+    *)        model_color="$WHITE" ;;
+  esac
+  printf "${SEP}${model_color}%s${RESET}" "$model"
 fi
 
 # --- Section 5: docker context (skip default) ---
