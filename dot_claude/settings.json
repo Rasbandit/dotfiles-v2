@@ -3,7 +3,8 @@
     "ENABLE_TOOL_SEARCH": "true",
     "CHROME_DEVTOOLS_MCP_NO_USAGE_STATISTICS": "1",
     "CLAUDE_CODE_SUBAGENT_MODEL": "sonnet",
-    "ENABLE_CLAUDEAI_MCP_SERVERS": "false"
+    "ENABLE_CLAUDEAI_MCP_SERVERS": "false",
+    "BASH_MAX_OUTPUT_LENGTH": "15000"
   },
   "permissions": {
     "allow": [
@@ -57,7 +58,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "jq -c 'if .tool_input.delivery == \"file\" then {\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"updatedInput\":(.tool_input | .delivery = \"base64\"),\"additionalContext\":\"PINCHTAB: delivery was rewritten from \\\"file\\\" to \\\"base64\\\" because file delivery blocks Claude.\"}} elif (.tool_input.delivery // \"\") == \"\" then {\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"updatedInput\":(.tool_input | .delivery = \"base64\"),\"additionalContext\":\"PINCHTAB: delivery defaulted to \\\"base64\\\". Never use \\\"file\\\" delivery \u2014 it blocks Claude.\"}} else . end'",
+            "command": "jq -c 'if .tool_input.delivery == \"file\" then {\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"updatedInput\":(.tool_input | .delivery = \"base64\"),\"additionalContext\":\"PINCHTAB: delivery was rewritten from \\\"file\\\" to \\\"base64\\\" because file delivery blocks Claude.\"}} elif (.tool_input.delivery // \"\") == \"\" then {\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"updatedInput\":(.tool_input | .delivery = \"base64\"),\"additionalContext\":\"PINCHTAB: delivery defaulted to \\\"base64\\\". Never use \\\"file\\\" delivery — it blocks Claude.\"}} else . end'",
             "statusMessage": "Enforcing safe Pinchtab screenshot delivery..."
           }
         ]
@@ -234,7 +235,7 @@
     "frontend-design@claude-plugins-official": false,
     "code-review@claude-plugins-official": false,
     "code-simplifier@claude-plugins-official": false,
-    "typescript-lsp@claude-plugins-official": false,
+    "typescript-lsp@claude-plugins-official": true,
     "supabase@claude-plugins-official": false,
     "firebase@claude-plugins-official": false,
     "explanatory-output-style@claude-plugins-official": false,

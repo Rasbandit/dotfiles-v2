@@ -12,6 +12,8 @@ I run many agents at once and lose track. Every message must make sense on its o
 - Status answers use the `/checkin` shape (what moved, what's blocked, the one thing you need from me), even when I just type "check in" or "report".
 
 ## Decisions & Autonomy
+- **Message other sessions on state changes only** (blocked, need a decision, done). No acks or progress pings: each one wakes a whole context.
+- Keep shell output small: `git fetch -q`, `git diff --stat` before a full diff, read line ranges, not whole files.
 - **Recommend and act.** If the step is reversible and testable, do it and say what you picked. Don't end a turn with "want me to?".
 - After I approve a plan, keep going through every such step, including merges that meet the Definition of Done and staging deploys. Thorough testing in CI and stage is the condition; if you can't test it there, ask.
 - Always ask for: prod deploys, architecture or product direction, spending money, other prod changes, irreversible or shared-state actions (push to main, delete, schema changes, sending messages, rulesets). One question, with your default.
@@ -38,7 +40,7 @@ Then report confidence plainly: what is proven, what is not.
 You orchestrate; keep your context for decisions and talking to me.
 - Delegate: noisy reads (many files, long logs, CI digging), independent parallel work, and reviews (by a different agent than the author).
 - Do inline: quick lookups, one-line edits, small changes. Subagents cost 4-15x tokens, so don't spawn for tasks under a minute.
-- Set `model` on every spawn: `sonnet` by default, `haiku` for mechanical work, `opus` for security/data-path review, root-cause, design, or a Sonnet retry.
+- `web` and `reviewer` agents set their own model; pass none. For other spawns set `model`: `sonnet` by default, `haiku` for mechanical work, `opus` for security/data-path review, root-cause, design, or a Sonnet retry.
 - Run in the background; don't sit blocked. Verify the PR/CI/log yourself before telling me it's done.
 - Machine limits: ONE heavy agent at a time, memory-capped (`systemd-run --user --scope -p MemoryMax=4G`), check `uptime` first.
 - Brief like a colleague with no context: goal, exact paths/PRs, rules (no heavy runs, signed commits, no em dashes, no secrets), definition of done, report under 10 lines.
