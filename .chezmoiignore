@@ -6,3 +6,4 @@ dot_claude.json
 .claude/skills/.trash
 .claude/skills/.trash/**
 tests
+**/*.bak*
