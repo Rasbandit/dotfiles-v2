@@ -103,7 +103,7 @@ if [ -n "$cwd_raw" ]; then
   # Node.js
   if [ -f "$cwd_raw/package.json" ] || [ -f "$cwd_raw/.nvmrc" ] || [ -f "$cwd_raw/.node-version" ]; then
     node_ver=$(node --version 2>/dev/null | sed 's/^v//')
-    [ -n "$node_ver" ] && lang_parts="${lang_parts} ${CYAN}node:${node_ver}${RESET}"
+    [ -n "$node_ver" ] && lang_parts="${lang_parts} ${CYAN}\ued0d ${node_ver}${RESET}"
   fi
 
   # Python
@@ -111,19 +111,19 @@ if [ -n "$cwd_raw" ]; then
     py_ver=$(python3 --version 2>/dev/null | awk '{print $2}')
     venv=""
     [ -n "$VIRTUAL_ENV" ] && venv=" ($(basename "$VIRTUAL_ENV"))"
-    [ -n "$py_ver" ] && lang_parts="${lang_parts} ${CYAN} ${py_ver}${venv}${RESET}"
+    [ -n "$py_ver" ] && lang_parts="${lang_parts} ${CYAN}\ue235 ${py_ver}${venv}${RESET}"
   fi
 
   # Rust
   if [ -f "$cwd_raw/Cargo.toml" ]; then
     rs_ver=$(rustc --version 2>/dev/null | awk '{print $2}')
-    [ -n "$rs_ver" ] && lang_parts="${lang_parts} ${CYAN} ${rs_ver}${RESET}"
+    [ -n "$rs_ver" ] && lang_parts="${lang_parts} ${CYAN}\ue68b ${rs_ver}${RESET}"
   fi
 
   # Go
   if [ -f "$cwd_raw/go.mod" ]; then
     go_ver=$(go version 2>/dev/null | awk '{print $3}' | sed 's/^go//')
-    [ -n "$go_ver" ] && lang_parts="${lang_parts} ${CYAN} ${go_ver}${RESET}"
+    [ -n "$go_ver" ] && lang_parts="${lang_parts} ${CYAN}\ue627 ${go_ver}${RESET}"
   fi
 
   if [ -n "$lang_parts" ]; then
@@ -134,7 +134,7 @@ fi
 # --- Section 5: docker context (skip default) ---
 docker_ctx=$(docker context show 2>/dev/null)
 if [ -n "$docker_ctx" ] && [ "$docker_ctx" != "default" ]; then
-  printf "${SEP}${CYAN} %s${RESET}" "$docker_ctx"
+  printf "${SEP}${CYAN}\uf308 %s${RESET}" "$docker_ctx"
 fi
 
 # --- Section 6: ProtonVPN (reuse cache file, same as starship) ---
