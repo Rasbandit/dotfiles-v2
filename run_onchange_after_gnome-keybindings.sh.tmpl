@@ -4,6 +4,12 @@
 
 set -euo pipefail
 
+# Headless machines have no GNOME schemas; failing here blocks every sync.
+if ! gsettings list-schemas 2>/dev/null | grep -x org.gnome.settings-daemon.plugins.media-keys >/dev/null; then
+    echo "No GNOME desktop; skipping keybindings."
+    exit 0
+fi
+
 add_keybinding() {
     local NAME="$1"
     local COMMAND="$2"
