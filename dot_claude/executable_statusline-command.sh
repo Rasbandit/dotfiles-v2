@@ -79,7 +79,12 @@ if [ -n "$running" ] && [[ "$installed" =~ ^[0-9]+\. ]] && [ "$running" != "$ins
   printf "${SEP}${BLUE}⟳ restart to update${RESET}"
 fi
 
-# --- Section 2: model name, colored by family (256-color) ---
+# --- Section 2: working directory ---
+if [ -n "$cwd" ]; then
+  printf "${SEP}${BLUE}%s${RESET}" "$cwd"
+fi
+
+# --- Section 3: model name, colored by family (256-color) ---
 if [ -n "$model" ]; then
   case "${model,,}" in
     *fable*)  model_color='\033[01;38;5;196m' ;; # red
@@ -89,11 +94,6 @@ if [ -n "$model" ]; then
     *)        model_color="$WHITE" ;;
   esac
   printf "${SEP}${model_color}%s${RESET}" "$model"
-fi
-
-# --- Section 3: working directory ---
-if [ -n "$cwd" ]; then
-  printf "${SEP}${BLUE}%s${RESET}" "$cwd"
 fi
 
 # --- Section 4: language versions (only when relevant files exist in cwd) ---
