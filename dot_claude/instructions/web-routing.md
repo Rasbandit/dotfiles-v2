@@ -1,5 +1,7 @@
 # Web Tool Routing — Full Reference
 
+Main sessions have Perplexity and Chrome DevTools only. Every other tool below lives in the `web` agent.
+
 Loaded on demand via `@~/.claude/instructions/web-routing.md` in CLAUDE.md.
 
 ## Decision Table

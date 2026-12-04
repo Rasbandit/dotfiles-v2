@@ -1,7 +1,9 @@
 {
   "env": {
     "ENABLE_TOOL_SEARCH": "true",
-    "CHROME_DEVTOOLS_MCP_NO_USAGE_STATISTICS": "1"
+    "CHROME_DEVTOOLS_MCP_NO_USAGE_STATISTICS": "1",
+    "CLAUDE_CODE_SUBAGENT_MODEL": "sonnet",
+    "ENABLE_CLAUDEAI_MCP_SERVERS": "false"
   },
   "permissions": {
     "allow": [
@@ -23,7 +25,10 @@
     ],
     "deny": [
       "Artifact",
-      "Artifact(*)"
+      "Artifact(*)",
+      "WebSearch",
+      "WebFetch",
+      "Agent(web-fetch)"
     ],
     "defaultMode": "auto",
     "allowMCPServers": [
@@ -42,6 +47,9 @@
     ]
   },
   "model": "sonnet",
+  "disabledMcpjsonServers": [
+    "paddle-docs"
+  ],
   "hooks": {
     "PreToolUse": [
       {
@@ -49,7 +57,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "jq -c 'if .tool_input.delivery == \"file\" then {\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"updatedInput\":(.tool_input | .delivery = \"base64\"),\"additionalContext\":\"PINCHTAB: delivery was rewritten from \\\"file\\\" to \\\"base64\\\" because file delivery blocks Claude.\"}} elif (.tool_input.delivery // \"\") == \"\" then {\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"updatedInput\":(.tool_input | .delivery = \"base64\"),\"additionalContext\":\"PINCHTAB: delivery defaulted to \\\"base64\\\". Never use \\\"file\\\" delivery — it blocks Claude.\"}} else . end'",
+            "command": "jq -c 'if .tool_input.delivery == \"file\" then {\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"updatedInput\":(.tool_input | .delivery = \"base64\"),\"additionalContext\":\"PINCHTAB: delivery was rewritten from \\\"file\\\" to \\\"base64\\\" because file delivery blocks Claude.\"}} elif (.tool_input.delivery // \"\") == \"\" then {\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"updatedInput\":(.tool_input | .delivery = \"base64\"),\"additionalContext\":\"PINCHTAB: delivery defaulted to \\\"base64\\\". Never use \\\"file\\\" delivery \u2014 it blocks Claude.\"}} else . end'",
             "statusMessage": "Enforcing safe Pinchtab screenshot delivery..."
           }
         ]
@@ -76,16 +84,6 @@
       }
     ],
     "SessionStart": [
-      {
-        "matcher": "startup|clear|compact",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "cat <<'EOF'\nTERSE STYLE: lead with the answer; status word (DONE/FAILED/BLOCKED/WORKING) only if you took an action.\nNo length target, no flattery, no restating what the user said, no narrating changes, no file lists in summaries.\nFinish with: did it work (proof) and what next; a caveat line only if something is still broken or guessed.\nAnswer every topic asked. Explain our case, never textbook definitions. Sentences under 20 words, active voice, no filler.\nMax one question, last line, prefixed >> NEED: with your default.\nEOF",
-            "statusMessage": "Terse style reminder"
-          }
-        ]
-      },
       {
         "hooks": [
           {
@@ -232,19 +230,18 @@
     "command": "bash ~/.claude/statusline-command.sh"
   },
   "enabledPlugins": {
-    "skill-creator@claude-plugins-official": true,
-    "frontend-design@claude-plugins-official": true,
-    "code-review@claude-plugins-official": true,
+    "skill-creator@claude-plugins-official": false,
+    "frontend-design@claude-plugins-official": false,
+    "code-review@claude-plugins-official": false,
     "code-simplifier@claude-plugins-official": false,
     "typescript-lsp@claude-plugins-official": false,
     "supabase@claude-plugins-official": false,
     "firebase@claude-plugins-official": false,
     "explanatory-output-style@claude-plugins-official": false,
-    "claude-md-management@claude-plugins-official": true,
+    "claude-md-management@claude-plugins-official": false,
     "pr-review-toolkit@claude-plugins-official": false,
-    "superpowers@claude-plugins-official": true,
     "chrome-devtools-mcp@claude-plugins-official": false,
-    "codex@openai-codex": true,
+    "codex@openai-codex": false,
     "paddle@paddle-agent-skills": false,
     "elixir-lsp@engram-lsp": true,
     "ponytail@ponytail": false
@@ -283,8 +280,8 @@
       "autoCompactWindow": "auto"
     },
     "claude-sonnet-5-5": {
-      "autoCompactWindow": "auto",
-      "effortLevel": "low"
+      "effortLevel": "low",
+      "autoCompactWindow": "auto"
     },
     "claude-opus-5-5": {
       "autoCompactWindow": "auto"
@@ -311,7 +308,6 @@
       "autoCompactWindow": "auto"
     }
   },
-  "autoCompactWindow": "auto",
   "tui": "fullscreen",
   "skipDangerousModePermissionPrompt": true,
   "skipWorkflowUsageWarning": true,
@@ -319,8 +315,5 @@
   "switchModelsOnFlag": true,
   "agentPushNotifEnabled": true,
   "skipAutoPermissionPrompt": true,
-  "bypassPermissionsAllowed": true,
-  "disabledMcpjsonServers": [
-    "paddle-docs"
-  ]
+  "bypassPermissionsAllowed": true
 }
