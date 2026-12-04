@@ -49,7 +49,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "jq -c 'if .tool_input.delivery == \"file\" then {\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"updatedInput\":(.tool_input | .delivery = \"base64\"),\"additionalContext\":\"PINCHTAB: delivery was rewritten from \\\"file\\\" to \\\"base64\\\" because file delivery blocks Claude.\"}} elif (.tool_input.delivery // \"\") == \"\" then {\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"updatedInput\":(.tool_input | .delivery = \"base64\"),\"additionalContext\":\"PINCHTAB: delivery defaulted to \\\"base64\\\". Never use \\\"file\\\" delivery — it blocks Claude.\"}} else . end'",
+            "command": "jq -c 'if .tool_input.delivery == \"file\" then {\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"updatedInput\":(.tool_input | .delivery = \"base64\"),\"additionalContext\":\"PINCHTAB: delivery was rewritten from \\\"file\\\" to \\\"base64\\\" because file delivery blocks Claude.\"}} elif (.tool_input.delivery // \"\") == \"\" then {\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"updatedInput\":(.tool_input | .delivery = \"base64\"),\"additionalContext\":\"PINCHTAB: delivery defaulted to \\\"base64\\\". Never use \\\"file\\\" delivery \u2014 it blocks Claude.\"}} else . end'",
             "statusMessage": "Enforcing safe Pinchtab screenshot delivery..."
           }
         ]
@@ -77,21 +77,11 @@
     ],
     "SessionStart": [
       {
-        "matcher": "startup",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "echo 'MANDATORY: Run /work-log init NOW to prepare tag slugs for this session. Do not proceed with any work until this is done.'",
-            "statusMessage": "Work log init reminder"
-          }
-        ]
-      },
-      {
         "matcher": "startup|clear|compact",
         "hooks": [
           {
             "type": "command",
-            "command": "cat <<'EOF'\nTERSE STYLE: lead with the answer; status word (DONE/FAILED/BLOCKED/WORKING) only if you took an action.\nNo length target, no flattery, no restating what the user said, no narrating changes, no file lists in summaries.\nFinish with: did it work (proof) and what next; a caveat line only if something is still broken or guessed.\nOne point per reply. Sentences under 20 words, active voice, no filler.\nMax one question, last line, prefixed >> NEED: with your default.\nEOF",
+            "command": "cat <<'EOF'\nTERSE STYLE: lead with the answer; status word (DONE/FAILED/BLOCKED/WORKING) only if you took an action.\nNo length target, no flattery, no restating what the user said, no narrating changes, no file lists in summaries.\nFinish with: did it work (proof) and what next; a caveat line only if something is still broken or guessed.\nAnswer every topic asked. Explain our case, never textbook definitions. Sentences under 20 words, active voice, no filler.\nMax one question, last line, prefixed >> NEED: with your default.\nEOF",
             "statusMessage": "Terse style reminder"
           }
         ]
@@ -171,15 +161,6 @@
       }
     ],
     "SubagentStop": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "echo 'WORK LOG: A subagent just completed. If it performed meaningful work (file edits, research, debugging), invoke /work-log with what was accomplished.'",
-            "statusMessage": "Subagent work log check"
-          }
-        ]
-      },
       {
         "matcher": "Explore",
         "hooks": [
@@ -302,10 +283,10 @@
       "autoCompactWindow": "auto"
     },
     "claude-opus-5-5": {
-      "autoCompactWindow": 500000
+      "autoCompactWindow": "auto"
     }
   },
-  "autoCompactWindow": 650000,
+  "autoCompactWindow": "auto",
   "tui": "fullscreen",
   "skipDangerousModePermissionPrompt": true,
   "skipWorkflowUsageWarning": true,
@@ -313,5 +294,8 @@
   "switchModelsOnFlag": true,
   "agentPushNotifEnabled": true,
   "skipAutoPermissionPrompt": true,
-  "bypassPermissionsAllowed": true
+  "bypassPermissionsAllowed": true,
+  "disabledMcpjsonServers": [
+    "paddle-docs"
+  ]
 }

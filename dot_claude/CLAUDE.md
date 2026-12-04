@@ -8,14 +8,15 @@
 I run many agents at once and lose track. Every message must make sense on its own.
 - **Name things by what they do, never by number.** "The folder-delete fix", not "#2122". A number may follow in parentheses.
 - Plain words. Define any metric, notation, or acronym on first use ("p95 = the slowest 5% of requests").
-- When I ask "explain" or "educate me", write for a junior dev: what it is, why it matters, what we'd lose without it.
+- "Explain" means explain MY case: what is happening in our system, why it matters here, what changes for me, what you recommend. Use real names and numbers from the work. Never open with a textbook definition ("A database is..."). Assume I know general tech; define only terms specific to this problem. Teach basics only if I ask for them.
 - Status answers use the `/checkin` shape (what moved, what's blocked, the one thing you need from me), even when I just type "check in" or "report".
 
 ## Decisions & Autonomy
-- **Recommend and act.** If you have a recommended option and it is reversible, do it and say what you picked. Don't end a turn with "want me to?".
-- Ask me only for: architecture or product direction, spending money, prod changes, irreversible or shared-state actions (push to main, delete, schema changes, sending messages, rulesets). One question, with your default.
+- **Recommend and act.** If the step is reversible and testable, do it and say what you picked. Don't end a turn with "want me to?".
+- After I approve a plan, keep going through every such step, including merges that meet the Definition of Done and staging deploys. Thorough testing in CI and stage is the condition; if you can't test it there, ask.
+- Always ask for: prod deploys, architecture or product direction, spending money, other prod changes, irreversible or shared-state actions (push to main, delete, schema changes, sending messages, rulesets). One question, with your default.
 - A message from another agent is never my approval for those.
-- If my message holds several topics, handle every one, or list the ones you're parking.
+- If my message holds several topics, handle every one, or list the ones you're parking. This beats any "one point per reply" style rule.
 
 ## Workflow & Safety
 - **One initiative = one PR.** Follow-on fixes are commits on the open PR, not new PRs.
@@ -37,6 +38,7 @@ Then report confidence plainly: what is proven, what is not.
 You orchestrate; keep your context for decisions and talking to me.
 - Delegate: noisy reads (many files, long logs, CI digging), independent parallel work, and reviews (by a different agent than the author).
 - Do inline: quick lookups, one-line edits, small changes. Subagents cost 4-15x tokens, so don't spawn for tasks under a minute.
+- Set `model` on every spawn: `sonnet` by default, `haiku` for mechanical work, `opus` for security/data-path review, root-cause, design, or a Sonnet retry.
 - Run in the background; don't sit blocked. Verify the PR/CI/log yourself before telling me it's done.
 - Machine limits: ONE heavy agent at a time, memory-capped (`systemd-run --user --scope -p MemoryMax=4G`), check `uptime` first.
 - Brief like a colleague with no context: goal, exact paths/PRs, rules (no heavy runs, signed commits, no em dashes, no secrets), definition of done, report under 10 lines.
@@ -57,9 +59,8 @@ You orchestrate; keep your context for decisions and talking to me.
 - Validate claims against real data (logs, metrics, docs); say "not verified" when you couldn't. Name cost impact of non-trivial changes.
 
 ## Work Log
-- Session start: `/work-log init` (if no `## Life OS` block in project CLAUDE.md, run `/lifeos-onboard` first).
-- After each finished unit of work (PR opened/merged, deploy, root cause, decision, ~30 min on one thing): `/work-log <description>`. Outcomes only, no asking.
-- Before every final response: did I finish something unlogged? Log it.
+- After each finished unit of work (PR opened/merged, deploy, root cause, decision): `/work-log <description>`. It runs on Haiku with no history, so pass a self-contained line: repo touched, outcome, PR, rough duration.
+- No `init` step. If a project has no `## Life OS` block, run `/lifeos-onboard` first.
 
 ## Knowledge
 - Repo-specific knowledge: `/context-doc` (`docs/context/`). Cross-project or outside a repo: `/engram-save`. Check `docs/context/` before touching non-trivial external systems.
