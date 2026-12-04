@@ -5,3 +5,4 @@ dot_claude.json
 # Claude Code skill trash
 .claude/skills/.trash
 .claude/skills/.trash/**
+tests

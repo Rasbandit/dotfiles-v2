@@ -157,6 +157,11 @@ export NVM_DIR="$HOME/.nvm"
 [ -s "$NVM_DIR/nvm.sh" ] && \. "$NVM_DIR/nvm.sh"                   # This loads nvm
 [ -s "$NVM_DIR/bash_completion" ] && \. "$NVM_DIR/bash_completion" # This loads nvm bash_completion
 
+# Dotfiles sync failure flag (set by auto-add-push.sh)
+if [ -f "$HOME/.local/share/.chezmoi-sync-failed" ]; then
+    echo "⚠  Dotfiles sync failing since last run — run: ~/.local/bin/auto-add-push.sh"
+fi
+
 # Ansible pending flag (set by auto-add-push.sh on servers)
 if [ -f "$HOME/.local/share/.ansible-pending" ]; then
     echo "⚠  Ansible changes pending — run: dots_provision"
