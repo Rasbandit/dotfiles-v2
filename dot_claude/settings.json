@@ -244,7 +244,7 @@
     "chrome-devtools-mcp@claude-plugins-official": false,
     "codex@openai-codex": false,
     "paddle@paddle-agent-skills": false,
-    "elixir-lsp@engram-lsp": true,
+    "elixir-lsp@engram-lsp": false,
     "ponytail@ponytail": false
   },
   "extraKnownMarketplaces": {

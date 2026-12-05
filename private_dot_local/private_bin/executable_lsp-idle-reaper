@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# Kill language servers that Claude Code sessions left idle.
+# TypeScript LSP: killed after IDLE_MIN minutes with no CPU use (sessions
+# restart it lazily on the next LSP call). ElixirLS: plugin disabled
+# 2026-12-04, so any instance is a leftover from an old session; same rule.
+# Run by lsp-idle-reaper.timer every 10 minutes.
+set -euo pipefail
+
+IDLE_MIN=${IDLE_MIN:-30}
+IDLE_TICKS=${IDLE_TICKS:-100}  # 1 s of CPU at 100 Hz
+STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/lsp-idle-reaper"
+mkdir -p "$STATE_DIR"
+now=$(date +%s)
+
+# Root process of each server: the language-server wrapper for TS,
+# the beam for ElixirLS. Killing the wrapper takes its tsserver children.
+pids=$(pgrep -u "$USER" -f 'typescript-language-server --stdio|-s elixir elixir-ls' || true)
+
+for pid in $pids; do
+  [ -r "/proc/$pid/stat" ] || continue
+  # Only the servers themselves, never a shell whose command line mentions them.
+  case "$(cat "/proc/$pid/comm" 2>/dev/null)" in
+    node|beam.smp) ;;
+    *) continue ;;
+  esac
+  # CPU ticks of the server plus its direct children (tsserver processes).
+  ticks=0
+  for p in $pid $(pgrep -P "$pid" || true); do
+    [ -r "/proc/$p/stat" ] || continue
+    read -r ut st < <(awk '{print $14, $15}' "/proc/$p/stat")
+    ticks=$((ticks + ut + st))
+  done
+
+  # State: CPU ticks and time at the start of the current window. Node burns
+  # a few ticks even when idle (timers, GC), so "idle" means less than
+  # IDLE_TICKS of CPU over a whole IDLE_MIN window, not zero.
+  f="$STATE_DIR/$pid"
+  if [ -f "$f" ]; then
+    read -r start_ticks start_time < "$f"
+    if [ $((now - start_time)) -ge $((IDLE_MIN * 60)) ]; then
+      if [ $((ticks - start_ticks)) -lt "$IDLE_TICKS" ]; then
+        logger -t lsp-idle-reaper "killing idle LSP pid $pid ($(ps -o args= -p "$pid" | cut -c1-80))"
+        kill "$pid" 2>/dev/null || true
+        rm -f "$f"
+      else
+        echo "$ticks $now" > "$f"
+      fi
+    fi
+  else
+    echo "$ticks $now" > "$f"
+  fi
+done
+
+# Forget state for processes that are gone.
+for f in "$STATE_DIR"/*; do
+  [ -e "$f" ] || continue
+  [ -d "/proc/$(basename "$f")" ] || rm -f "$f"
+done
