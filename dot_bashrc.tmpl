@@ -181,3 +181,6 @@ export PATH="$FLYCTL_INSTALL/bin:$PATH"
 
 # Paddle MCP keys
 [ -f ~/.config/environment.d/paddle.conf ] && { set -a; . ~/.config/environment.d/paddle.conf; set +a; }
+{{ if eq .chezmoi.hostname "fedora" -}}
+export SSH_AUTH_SOCK=~/.1password/agent.sock
+{{ end -}}
