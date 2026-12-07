@@ -124,7 +124,7 @@ alias k='kubectl'
 # WireGuard
 # ============================================================================
 # One home tunnel: /etc/wireguard/${WG_HOME_IFACE}.conf
-WG_HOME_IFACE=laptop
+WG_HOME_IFACE=home
 alias wgu='sudo wg-quick up $WG_HOME_IFACE'
 alias wgd='sudo wg-quick down $WG_HOME_IFACE 2>/dev/null; true'
 
