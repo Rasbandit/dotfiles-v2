@@ -123,9 +123,10 @@ alias k='kubectl'
 # ============================================================================
 # WireGuard
 # ============================================================================
-alias wgu='sudo wg-quick up fast-raid'
-alias wgu-alt='sudo wg-quick up slow-raid'
-alias wgd='sudo wg-quick down fast-raid 2>/dev/null; sudo wg-quick down slow-raid 2>/dev/null; true'
+# One home tunnel: /etc/wireguard/${WG_HOME_IFACE}.conf
+WG_HOME_IFACE=laptop
+alias wgu='sudo wg-quick up $WG_HOME_IFACE'
+alias wgd='sudo wg-quick down $WG_HOME_IFACE 2>/dev/null; true'
 
 # ============================================================================
 # Tailscale
@@ -166,8 +167,7 @@ EOF
 
 # ============================================================================
 # ch / dh — Connect Home / Disconnect Home
-# Cascade: WG fast-raid → (blocked)      → Tailscale fast-raid → Tailscale slow-raid
-#                        → (server down) → WG slow-raid → Tailscale fast-raid → Tailscale slow-raid
+# Cascade: WG $WG_HOME_IFACE → (blocked or server down) → Tailscale fast-raid
 # ============================================================================
 
 # Poll for a recent WireGuard handshake, checking every 0.5s up to 5s.
@@ -227,29 +227,12 @@ _ch_try_ts() {
 
 ch() {
     local TS_FAST=100.82.250.90
-    # local TS_SLOW=<slowraid-tailscale-ip>  # uncomment when known
 
-    # Clean up any stale WG interfaces from previous attempts
-    sudo wg-quick down fast-raid 2>/dev/null
-    sudo wg-quick down slow-raid 2>/dev/null
+    # Clean up any stale WG interface from a previous attempt
+    sudo wg-quick down "$WG_HOME_IFACE" 2>/dev/null
 
-    _ch_try_wg fast-raid
-    local r=$?
-    [[ $r -eq 0 ]] && return 0
-
-    if [[ $r -eq 1 ]]; then
-        # WG UDP is blocked on this network — slow-raid would hit the same wall
-        echo "[ch] WireGuard UDP appears blocked. Skipping slow-raid, going to Tailscale..."
-        _ch_try_ts "$TS_FAST" "fast-raid" && return 0
-        # _ch_try_ts "$TS_SLOW" "slow-raid" && return 0
-    else
-        # fast-raid server unreachable — slow-raid may be on different hardware/ISP
-        _ch_try_wg slow-raid
-        r=$?
-        [[ $r -eq 0 ]] && return 0
-        _ch_try_ts "$TS_FAST" "fast-raid" && return 0
-        # _ch_try_ts "$TS_SLOW" "slow-raid" && return 0
-    fi
+    _ch_try_wg "$WG_HOME_IFACE" && return 0
+    _ch_try_ts "$TS_FAST" "fast-raid" && return 0
 
     echo "[ch] All VPN connection methods failed."
     return 1
@@ -257,8 +240,7 @@ ch() {
 
 dh() {
     echo "[dh] Disconnecting..."
-    sudo wg-quick down fast-raid 2>/dev/null
-    sudo wg-quick down slow-raid 2>/dev/null
+    sudo wg-quick down "$WG_HOME_IFACE" 2>/dev/null
     sudo tailscale down 2>/dev/null
     echo "[dh] Done."
 }
