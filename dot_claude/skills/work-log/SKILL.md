@@ -1,10 +1,12 @@
 ---
 name: work-log
 description: Write one or more entries to the daily work log. Use at session start to initialize today's file, and after every meaningful action to append an entry. Trigger on "/work-log", "log this", "log my work", or "add to work log". Also triggers automatically at session start per CLAUDE.md mandate.
+context: fork
+model: haiku
 argument-hint: [init | <description of work done>]
 ---
 
-Write to the daily work log. If `$ARGUMENTS` is `init` or empty, run the session-start procedure. Otherwise append a single entry describing the work in `$ARGUMENTS`.
+Write to the daily work log. You run in a fork with no conversation history: use only `$ARGUMENTS` and the files in CWD. Never invent details. If `$ARGUMENTS` is `init` or empty, run the session-start procedure. Otherwise append a single entry describing the work in `$ARGUMENTS`.
 
 ## Where the Life OS config lives (read this first)
 
@@ -79,7 +81,7 @@ The destination vault/folder stays the workspace's `worklog_vault`/`worklog_path
 
 Run `date +%H:%M` to get the current (end) time. This is the real wall-clock for the `[HH:MM-HH:MM]` stamp — independent of the work-day date, which still follows the 06:00 rollover from Step 0 (a 02:00 entry stamps `[02:00-…]` but files under the previous day).
 
-Estimate the start time by looking at when the current work block began in the conversation history (first message about this task/bug/feature). If unsure, subtract a reasonable estimate (10–20 min for a focused task, up to 60 min for a long session).
+Use the start time or duration given in `$ARGUMENTS`. If none, subtract a reasonable estimate (10–20 min for a focused task, up to 60 min for a long session).
 
 Format: `[HH:MM-HH:MM]` — e.g. `[14:05-14:35]`
 

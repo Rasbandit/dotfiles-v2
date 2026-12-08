@@ -1,5 +1,7 @@
 # Web Tool Routing — Full Reference
 
+Main sessions have Perplexity and Chrome DevTools only. Every other tool below lives in the `web` agent.
+
 Loaded on demand via `@~/.claude/instructions/web-routing.md` in CLAUDE.md.
 
 ## Decision Table
@@ -16,8 +18,8 @@ Loaded on demand via `@~/.claude/instructions/web-routing.md` in CLAUDE.md.
 | Browse/interact — public OR LAN | `mcp__pinchtab__*` | Token-efficient a11y tree (~3k vs ~50k). LAN via `trustedResolveCIDRs` |
 | Run JS in page | `mcp__pinchtab__evaluate` | DOM attrs missing from a11y tree |
 | Quick screenshot (public or LAN) | `mcp__pinchtab__screenshot` | `delivery: base64` inline; container-side `file` hard to retrieve from Claw |
-| Responsive design — viewport / device emulation | `mcp__chrome-devtools__emulate` + `take_screenshot` + `resize_page` | Only stack with viewport sizing. Save via `filePath` |
-| Lighthouse, network tab, console, perf traces | `mcp__chrome-devtools__*` | Use when PinchTab can't |
+| Responsive design — viewport / device emulation | `mcp__cdp-laptop__emulate` + `take_screenshot` + `resize_page` | Only stack with viewport sizing. Save via `filePath` |
+| Lighthouse, network tab, console, perf traces | `mcp__cdp-laptop__*` | Use when PinchTab can't |
 
 ## Pick by output shape
 

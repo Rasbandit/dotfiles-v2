@@ -1,0 +1,6 @@
+[Unit]
+Description=Kill language servers idle for 30 minutes
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/lsp-idle-reaper
