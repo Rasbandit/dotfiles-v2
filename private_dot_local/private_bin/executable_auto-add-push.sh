@@ -8,17 +8,23 @@ CHEZMOI_DIR="$HOME/.local/share/chezmoi"
 
 cd "$CHEZMOI_DIR"
 
-# --- 0. Recover from a rebase a killed/older run left behind ---
-if [ -d .git/rebase-merge ] || [ -d .git/rebase-apply ]; then
-    git rebase --abort || { notify-send "Chezmoi sync ERROR" "Stuck rebase in $CHEZMOI_DIR, abort failed"; exit 1; }
-    echo "Aborted a leftover rebase."
-fi
+# One run at a time. Any failure leaves a flag that .bashrc shows at login.
+FAIL_FLAG="$HOME/.local/share/.chezmoi-sync-failed"
+exec 9>"$CHEZMOI_DIR/.git/auto-sync.lock"
+flock -n 9 || exit 0
+trap 'rc=$?; if [ $rc -eq 0 ]; then rm -f "$FAIL_FLAG"; else date "+%F %T exit $rc" > "$FAIL_FLAG"; notify-send "Chezmoi sync ERROR" "Resolve in $CHEZMOI_DIR" 2>/dev/null || true; fi' EXIT
 
 REMOTE_BRANCH="origin/main"
 LOCAL_BRANCH="main"
 
 # --- Ensure correct remote URL (HTTPS — gh credential helper handles auth) ---
 git remote set-url origin https://github.com/Rasbandit/dotfiles-v2.git
+
+# Never commit on a detached HEAD or mid-merge: those commits would never be pushed.
+if [ "$(git symbolic-ref --short -q HEAD)" != "$LOCAL_BRANCH" ] || [ -e .git/MERGE_HEAD ]; then
+    echo "Repo is not cleanly on $LOCAL_BRANCH; refusing to sync."
+    exit 1
+fi
 
 # --- 1. Re-add local edits to already-tracked files ---
 source "$HOME/.bash_functions"
@@ -35,30 +41,14 @@ fi
 # --- 3. Fetch and handle remote changes ---
 git fetch origin
 
-LOCAL_COMMIT=$(git rev-parse "$LOCAL_BRANCH")
-REMOTE_COMMIT=$(git rev-parse "$REMOTE_BRANCH")
-BASE_COMMIT=$(git merge-base "$LOCAL_BRANCH" "$REMOTE_BRANCH")
-OLD_HEAD="$LOCAL_COMMIT"
+OLD_HEAD=$(git rev-parse "$LOCAL_BRANCH")
 MANAGED_BEFORE=$(chezmoi managed 2>/dev/null | sort)
 
-if [ "$LOCAL_COMMIT" = "$REMOTE_COMMIT" ]; then
-    echo "Local and remote are up to date."
-elif [ "$LOCAL_COMMIT" = "$BASE_COMMIT" ]; then
-    echo "Pulling and rebasing new changes from remote..."
-    if ! git pull --rebase origin main; then
-        git rebase --abort 2>/dev/null || true  # never leave the repo mid-rebase; next run retries clean
-        notify-send "Chezmoi sync ERROR" "Rebase failed! Resolve manually in $CHEZMOI_DIR"
-        exit 1
-    fi
-elif [ "$REMOTE_COMMIT" = "$BASE_COMMIT" ]; then
-    echo "Local ahead; will push."
-else
-    echo "Branches have diverged! Attempting rebase..."
-    if ! git rebase "$REMOTE_BRANCH"; then
-        git rebase --abort 2>/dev/null || true  # never leave the repo mid-rebase; next run retries clean
-        notify-send "Chezmoi sync ERROR" "Rebase failed! Resolve manually in $CHEZMOI_DIR"
-        exit 1
-    fi
+# Merge, not rebase: replaying a pile of hourly commits conflicts repeatedly.
+if ! git merge --no-edit "$REMOTE_BRANCH"; then
+    git merge --abort
+    echo "Merge conflict with $REMOTE_BRANCH. Run: git merge $REMOTE_BRANCH"
+    exit 1
 fi
 
 # --- 3a. Clean up files removed by remote ---
@@ -80,8 +70,10 @@ fi
 # --- 4. Apply remote changes + sync watched paths ---
 if [ -n "$(chezmoi diff --no-pager)" ]; then  # not "| grep -q": SIGPIPE + pipefail made this always false
     echo "Changes detected, applying..."
-    if ! chezmoi apply --force --no-tty; then
-        notify-send "Chezmoi sync ERROR" "Failed to apply changes! Run 'chezmoi apply -v' to see details."
+    # Non-templates were just re-added, so forcing them loses nothing. Without this a
+    # headless prompt fails, and the next re-add reverts what was pulled.
+    if ! { chezmoi apply --force --exclude=templates && chezmoi apply; }; then
+        echo "Failed to apply. Run: chezmoi apply -v"
         exit 1
     fi
     echo "Changes applied successfully."
