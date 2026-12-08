@@ -145,11 +145,13 @@ _dots_cleanup_removed() {
   [ -n "$removed" ] || return 0
   while IFS= read -r file; do
     [ -n "$file" ] || continue
-    if [ -e "$HOME/$file" ]; then
+    if [ -d "$HOME/$file" ] && [ ! -L "$HOME/$file" ]; then
+      rmdir "$HOME/$file" 2>/dev/null || true  # keep dirs that still hold unmanaged files
+    elif [ -e "$HOME/$file" ]; then
       rm -f "$HOME/$file"
       echo "Cleaned up removed file: $file"
     fi
-  done <<< "$removed"
+  done < <(sort -r <<< "$removed")  # children before parents
 }
 
 dots_remove() {
