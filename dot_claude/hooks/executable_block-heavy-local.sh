@@ -14,6 +14,11 @@ block() {
 }
 
 shopt -s nocasematch
+# Allow: remote FastRaid kwsearch test (kwit-*/kwmem-* names only, runs on FastRaid, not this box). Never for the vector DB.
+if [[ "$cmd" =~ ^[[:space:]]*ssh[[:space:]]+(-[^[:space:]]+[[:space:]]+)*root@10\.0\.20\.214[[:space:]] ]] \
+   && [[ "$cmd" =~ (kwit-|kwmem-) ]] && ! [[ "$cmd" =~ qdrant ]]; then
+  exit 0
+fi
 [[ "$cmd" =~ docker[[:space:]-]+compose[[:space:]].*(up|build) ]] && block "docker compose up/build"
 [[ "$cmd" =~ (docker|podman)[[:space:]]+(build|run)[[:space:]] ]] && block "container build/run"
 [[ "$cmd" =~ cargo[[:space:]]+(build|test|run)[[:space:]].*--release ]] && block "cargo release build"
