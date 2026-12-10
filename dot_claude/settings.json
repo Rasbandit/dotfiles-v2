@@ -47,7 +47,7 @@
       "whisper"
     ]
   },
-  "model": "sonnet",
+  "model": "opus",
   "disabledMcpjsonServers": [
     "paddle-docs"
   ],
