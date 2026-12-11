@@ -8,6 +8,10 @@ Host claw
   Port 22
   User open-claw
 
+Host hermes
+  HostName 10.0.20.162
+  User hermes
+
 Host *
   IdentityAgent ~/.1password/agent.sock
 

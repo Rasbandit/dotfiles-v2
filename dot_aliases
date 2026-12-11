@@ -249,6 +249,7 @@ dh() {
 # AI
 # ============================================================================
 alias claude='claude --dangerously-skip-permissions'
+alias hermes-ssh='ssh hermes'
 
 claw-ssh() {
   echo "Stopping existing claw session..."
