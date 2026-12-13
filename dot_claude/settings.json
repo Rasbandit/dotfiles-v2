@@ -87,7 +87,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 ~/documents/code-projects/engram-workspace-wt-god-dash/scripts/god/ask_hook.py",
+            "command": "f=\"$HOME/documents/code-projects/engram-workspace-wt-god-dash/scripts/god/ask_hook.py\"; [ -f \"$f\" ] && python3 \"$f\"; exit 0",
             "timeout": 10
           }
         ],
@@ -129,7 +129,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 ~/documents/code-projects/engram-workspace-wt-god-dash/scripts/god/ask_hook.py",
+            "command": "f=\"$HOME/documents/code-projects/engram-workspace-wt-god-dash/scripts/god/ask_hook.py\"; [ -f \"$f\" ] && python3 \"$f\"; exit 0",
             "timeout": 10
           }
         ],
@@ -159,7 +159,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 ~/documents/code-projects/engram-workspace-wt-god-dash/scripts/god/ask_hook.py",
+            "command": "f=\"$HOME/documents/code-projects/engram-workspace-wt-god-dash/scripts/god/ask_hook.py\"; [ -f \"$f\" ] && python3 \"$f\"; exit 0",
             "timeout": 10
           }
         ]
@@ -246,7 +246,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 ~/documents/code-projects/engram-workspace-wt-god-dash/scripts/god/ask_hook.py",
+            "command": "f=\"$HOME/documents/code-projects/engram-workspace-wt-god-dash/scripts/god/ask_hook.py\"; [ -f \"$f\" ] && python3 \"$f\"; exit 0",
             "timeout": 10
           }
         ]
@@ -266,7 +266,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 ~/documents/code-projects/engram-workspace-wt-god-dash/scripts/god/ask_hook.py",
+            "command": "f=\"$HOME/documents/code-projects/engram-workspace-wt-god-dash/scripts/god/ask_hook.py\"; [ -f \"$f\" ] && python3 \"$f\"; exit 0",
             "timeout": 10
           }
         ]
