@@ -3,6 +3,9 @@
 # (full test suites, containers, release builds, Qdrant). Exit 2 = block.
 set -euo pipefail
 
+# The limit belongs to the shared VM; other machines sync this file but must not be blocked.
+[[ "$(uname -n)" == open-claw ]] || exit 0
+
 input=$(cat)
 cmd=$(jq -r '.tool_input.command // empty' <<<"$input" 2>/dev/null || true)
 [[ -z "$cmd" ]] && exit 0

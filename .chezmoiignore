@@ -7,3 +7,8 @@ dot_claude.json
 .claude/skills/.trash/**
 tests
 **/*.bak*
+
+# Shared-VM rules stay on that VM
+{{ if ne .chezmoi.hostname "open-claw" }}
+.claude/machine.md
+{{ end }}

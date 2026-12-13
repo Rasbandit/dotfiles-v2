@@ -23,7 +23,6 @@ I run many agents at once and lose track. Every message must make sense on its o
 ## Workflow & Safety
 - **One initiative = one PR.** Follow-on fixes are commits on the open PR, not new PRs.
 - Big tasks: plan briefly, then work through it. Don't split into tiny PRs or ask me to break it down.
-- **Never run heavy work on this box**: full test suites, app/CI containers, docker compose, cargo/release builds, Qdrant. The shared VM has crashed from this. Targeted tests only; verify on CI.
 - Pre-existing red tests on your branch are your problem: fix or surface with failure detail.
 - Unfamiliar file/branch/lock: ask, don't delete. Failing hook: fix, don't `--no-verify`.
 - Root cause over symptom. Name the tradeoff when proposing a bandaid; default to the proper fix.
@@ -42,7 +41,6 @@ You orchestrate; keep your context for decisions and talking to me.
 - Do inline: quick lookups, one-line edits, small changes. Subagents cost 4-15x tokens, so don't spawn for tasks under a minute.
 - `web` and `reviewer` agents set their own model; pass none. For other spawns set `model`: `sonnet` by default, `haiku` for mechanical work, `opus` for security/data-path review, root-cause, design, or a Sonnet retry.
 - Run in the background; don't sit blocked. Verify the PR/CI/log yourself before telling me it's done.
-- Machine limits: ONE heavy agent at a time, memory-capped (`systemd-run --user --scope -p MemoryMax=4G`), check `uptime` first.
 - Brief like a colleague with no context: goal, exact paths/PRs, rules (no heavy runs, signed commits, no em dashes, no secrets), definition of done, report under 10 lines.
 
 ## Code Structure (DRY, single responsibility)
@@ -79,3 +77,6 @@ You orchestrate; keep your context for decisions and talking to me.
 
 ## Environment
 - Assume Fedora Linux.
+
+## This machine
+@~/.claude/machine.md
