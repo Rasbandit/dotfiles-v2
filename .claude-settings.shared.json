@@ -63,16 +63,6 @@
         ]
       },
       {
-        "matcher": "AskUserQuestion|ExitPlanMode",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "~/.claude/hooks/tmux-claude-state.sh input",
-            "async": true
-          }
-        ]
-      },
-      {
         "matcher": "Bash",
         "hooks": [
           {
@@ -81,16 +71,6 @@
             "statusMessage": "Checking for heavy local commands..."
           }
         ]
-      },
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "f=\"$HOME/documents/code-projects/engram-workspace-wt-god-dash/scripts/god/ask_hook.py\"; [ -f \"$f\" ] && python3 \"$f\"; exit 0",
-            "timeout": 10
-          }
-        ],
-        "matcher": "AskUserQuestion"
       }
     ],
     "SessionStart": [
@@ -123,16 +103,6 @@
             "async": true
           }
         ]
-      },
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "f=\"$HOME/documents/code-projects/engram-workspace-wt-god-dash/scripts/god/ask_hook.py\"; [ -f \"$f\" ] && python3 \"$f\"; exit 0",
-            "timeout": 10
-          }
-        ],
-        "matcher": "AskUserQuestion"
       }
     ],
     "Stop": [
@@ -151,15 +121,6 @@
             "type": "command",
             "command": "~/.claude/hooks/tmux-claude-state.sh done",
             "async": true
-          }
-        ]
-      },
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "f=\"$HOME/documents/code-projects/engram-workspace-wt-god-dash/scripts/god/ask_hook.py\"; [ -f \"$f\" ] && python3 \"$f\"; exit 0",
-            "timeout": 10
           }
         ]
       }
@@ -240,15 +201,6 @@
             "timeout": 5
           }
         ]
-      },
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "f=\"$HOME/documents/code-projects/engram-workspace-wt-god-dash/scripts/god/ask_hook.py\"; [ -f \"$f\" ] && python3 \"$f\"; exit 0",
-            "timeout": 10
-          }
-        ]
       }
     ],
     "SessionEnd": [
@@ -258,15 +210,6 @@
             "type": "command",
             "command": "~/.claude/hooks/tmux-claude-state.sh clear",
             "async": true
-          }
-        ]
-      },
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "f=\"$HOME/documents/code-projects/engram-workspace-wt-god-dash/scripts/god/ask_hook.py\"; [ -f \"$f\" ] && python3 \"$f\"; exit 0",
-            "timeout": 10
           }
         ]
       }
