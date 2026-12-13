@@ -6,6 +6,9 @@ set -euo pipefail
 # The limit belongs to the shared VM; other machines sync this file but must not be blocked.
 [[ "$(uname -n)" == open-claw ]] || exit 0
 
+# Only the shared VM needs this; physical machines are not restricted.
+systemd-detect-virt -q || exit 0
+
 input=$(cat)
 cmd=$(jq -r '.tool_input.command // empty' <<<"$input" 2>/dev/null || true)
 [[ -z "$cmd" ]] && exit 0

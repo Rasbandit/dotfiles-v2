@@ -70,7 +70,6 @@ Need more space? Offer it in one line: `Hit a gotcha with auth — say "explain"
 - Very END, own line, prefixed `>> NEED:`.
 - Nothing after it.
 - Always state your default: `>> NEED: Postgres or SQLite? Going with Postgres if you don't reply.`
-- End the `>> NEED:` line with 2-3 suggested answers, best first: `Options: Postgres | SQLite`. A dashboard shows them as choices.
 
 Never end with "let me know if" or "want me to". Real `>> NEED:` or stop.
 

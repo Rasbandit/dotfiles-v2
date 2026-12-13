@@ -30,14 +30,6 @@ fi
 source "$HOME/.bash_functions"
 chezmoi re-add
 
-# re-add skips modify_ scripts, so copy the shared Claude settings back by hand
-claude="$HOME/.claude/settings.json"
-if [ -f "$claude" ]; then
-    shared=$(jq --slurpfile k .claude-settings.local-keys 'delpaths([$k[0][] | [.]])' "$claude")
-    jq -e -n --argjson a "$shared" --slurpfile b .claude-settings.shared.json '$a == $b[0]' >/dev/null ||
-        printf '%s\n' "$shared" > .claude-settings.shared.json
-fi
-
 # --- 2. Stage and commit local changes ---
 git add -A
 if [ -n "$(git diff --cached --name-only)" ]; then
