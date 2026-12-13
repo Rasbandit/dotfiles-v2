@@ -17,19 +17,24 @@ If `$ARGUMENTS` names a scope, report only that.
 
 ## Output (exactly this shape)
 
-```
-**Goal:** <the initiative in one plain line> | <done / on track / stuck>
-**Moved:** <1-3 bullets since last check-in, outcome first, with how it was verified: CI, stage, prod, or not verified>
-**Running:** <what is in flight, what it waits on, ETA. "Nothing">
-**Left:** <every remaining step to finish the goal, short, in order. "Nothing">
-**Broken / unsure:** <omit if none>
-**Next:** <what you are doing now without me>
->> NEED: <one decision, why it matters, your default>   (omit if none)
-```
+**Goal:** <one plain line> · <🟢 on track | 🟡 slow | 🔴 stuck | ✅ done>
+**Need from you:** <one decision, why, your default | nothing>
+
+| | Work | Where it is | Next step |
+|---|---|---|---|
+| 🔴 | Second performance fix (#2961) | blocked: <on what> | <who does what> |
+| 🟡 | Web S3 upload client (#2963) | waiting on CI | I queue it |
+| ✅ | <finished since last check-in> | merged, proven on CI | none |
+
+**Later:** <steps not started, joined with →, mark the ones needing a yes with ✋>
+**Risk:** <one line; omit if none>
 
 Rules:
-- Name PRs by what they do ("the folder-delete fix"), never by bare number. A number may follow in parentheses.
-- No PR tables, no file lists, no history recap.
-- Plain words. Define any metric the first time.
-- If something is broken or you are unsure, state it plainly under Broken / unsure.
-- If the user said "dumb brain", "tired", or "keep it simple": at most 5 lines total.
+- One row per piece of work, each appearing once. This replaces separate Moved, Running and Left lists.
+- Row order: 🔴 blocked or broken, ✋ needs the user, 🟡 in flight, ⚪ waiting its turn, ✅ done.
+- Cells are at most 6 words, so rows don't wrap in a 97-column pane. Longer detail goes under the table, only if the user must know it.
+- "Done" rows say how it was proven: CI, stage, prod, or not verified.
+- Name work by what it does; the number follows in parentheses.
+- No file lists, no history recap. Plain words. Define any metric the first time.
+- This table is required even if the output style bans summary tables.
+- If the user said "dumb brain", "tired", or "keep it simple": Goal, Need from you, and only the 🔴 and ✋ rows.

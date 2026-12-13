@@ -47,7 +47,7 @@
       "whisper"
     ]
   },
-  "model": "opus",
+  "model": "sonnet",
   "disabledMcpjsonServers": [
     "paddle-docs"
   ],
@@ -58,7 +58,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "jq -c 'if .tool_input.delivery == \"file\" then {\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"updatedInput\":(.tool_input | .delivery = \"base64\"),\"additionalContext\":\"PINCHTAB: delivery was rewritten from \\\"file\\\" to \\\"base64\\\" because file delivery blocks Claude.\"}} elif (.tool_input.delivery // \"\") == \"\" then {\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"updatedInput\":(.tool_input | .delivery = \"base64\"),\"additionalContext\":\"PINCHTAB: delivery defaulted to \\\"base64\\\". Never use \\\"file\\\" delivery — it blocks Claude.\"}} else . end'",
+            "command": "jq -c 'if .tool_input.delivery == \"file\" then {\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"updatedInput\":(.tool_input | .delivery = \"base64\"),\"additionalContext\":\"PINCHTAB: delivery was rewritten from \\\"file\\\" to \\\"base64\\\" because file delivery blocks Claude.\"}} elif (.tool_input.delivery // \"\") == \"\" then {\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"updatedInput\":(.tool_input | .delivery = \"base64\"),\"additionalContext\":\"PINCHTAB: delivery defaulted to \\\"base64\\\". Never use \\\"file\\\" delivery \u2014 it blocks Claude.\"}} else . end'",
             "statusMessage": "Enforcing safe Pinchtab screenshot delivery..."
           }
         ]
@@ -82,6 +82,16 @@
             "statusMessage": "Checking for heavy local commands..."
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ~/documents/code-projects/engram-workspace-wt-god-dash/scripts/god/ask_hook.py",
+            "timeout": 10
+          }
+        ],
+        "matcher": "AskUserQuestion"
       }
     ],
     "SessionStart": [
@@ -114,6 +124,16 @@
             "async": true
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ~/documents/code-projects/engram-workspace-wt-god-dash/scripts/god/ask_hook.py",
+            "timeout": 10
+          }
+        ],
+        "matcher": "AskUserQuestion"
       }
     ],
     "Stop": [
@@ -132,6 +152,15 @@
             "type": "command",
             "command": "~/.claude/hooks/tmux-claude-state.sh done",
             "async": true
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ~/documents/code-projects/engram-workspace-wt-god-dash/scripts/god/ask_hook.py",
+            "timeout": 10
           }
         ]
       }
@@ -212,6 +241,15 @@
             "timeout": 5
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ~/documents/code-projects/engram-workspace-wt-god-dash/scripts/god/ask_hook.py",
+            "timeout": 10
+          }
+        ]
       }
     ],
     "SessionEnd": [
@@ -221,6 +259,15 @@
             "type": "command",
             "command": "~/.claude/hooks/tmux-claude-state.sh clear",
             "async": true
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ~/documents/code-projects/engram-workspace-wt-god-dash/scripts/god/ask_hook.py",
+            "timeout": 10
           }
         ]
       }
