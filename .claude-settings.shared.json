@@ -47,7 +47,6 @@
       "whisper"
     ]
   },
-  "model": "sonnet",
   "disabledMcpjsonServers": [
     "paddle-docs"
   ],
@@ -58,7 +57,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "jq -c 'if .tool_input.delivery == \"file\" then {\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"updatedInput\":(.tool_input | .delivery = \"base64\"),\"additionalContext\":\"PINCHTAB: delivery was rewritten from \\\"file\\\" to \\\"base64\\\" because file delivery blocks Claude.\"}} elif (.tool_input.delivery // \"\") == \"\" then {\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"updatedInput\":(.tool_input | .delivery = \"base64\"),\"additionalContext\":\"PINCHTAB: delivery defaulted to \\\"base64\\\". Never use \\\"file\\\" delivery \u2014 it blocks Claude.\"}} else . end'",
+            "command": "jq -c 'if .tool_input.delivery == \"file\" then {\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"updatedInput\":(.tool_input | .delivery = \"base64\"),\"additionalContext\":\"PINCHTAB: delivery was rewritten from \\\"file\\\" to \\\"base64\\\" because file delivery blocks Claude.\"}} elif (.tool_input.delivery // \"\") == \"\" then {\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"updatedInput\":(.tool_input | .delivery = \"base64\"),\"additionalContext\":\"PINCHTAB: delivery defaulted to \\\"base64\\\". Never use \\\"file\\\" delivery — it blocks Claude.\"}} else . end'",
             "statusMessage": "Enforcing safe Pinchtab screenshot delivery..."
           }
         ]
@@ -277,85 +276,7 @@
     "type": "command",
     "command": "bash ~/.claude/statusline-command.sh"
   },
-  "enabledPlugins": {
-    "skill-creator@claude-plugins-official": false,
-    "frontend-design@claude-plugins-official": false,
-    "code-review@claude-plugins-official": false,
-    "code-simplifier@claude-plugins-official": false,
-    "typescript-lsp@claude-plugins-official": true,
-    "supabase@claude-plugins-official": false,
-    "firebase@claude-plugins-official": false,
-    "explanatory-output-style@claude-plugins-official": false,
-    "claude-md-management@claude-plugins-official": false,
-    "pr-review-toolkit@claude-plugins-official": false,
-    "chrome-devtools-mcp@claude-plugins-official": false,
-    "codex@openai-codex": false,
-    "paddle@paddle-agent-skills": false,
-    "elixir-lsp@engram-lsp": false,
-    "ponytail@ponytail": false
-  },
-  "extraKnownMarketplaces": {
-    "openai-codex": {
-      "source": {
-        "source": "github",
-        "repo": "openai/codex-plugin-cc"
-      }
-    },
-    "paddle-agent-skills": {
-      "source": {
-        "source": "github",
-        "repo": "PaddleHQ/paddle-agent-skills"
-      }
-    },
-    "engram-lsp": {
-      "source": {
-        "source": "directory",
-        "path": "/home/open-claw/.claude/local-marketplaces/engram-lsp"
-      }
-    },
-    "ponytail": {
-      "source": {
-        "source": "github",
-        "repo": "DietrichGebert/ponytail"
-      }
-    }
-  },
   "outputStyle": "Terse",
-  "effortLevel": "high",
-  "modelSettings": {
-    "claude-fable-5-2": {
-      "effortLevel": "medium",
-      "autoCompactWindow": "auto"
-    },
-    "claude-sonnet-5-5": {
-      "effortLevel": "low",
-      "autoCompactWindow": "auto"
-    },
-    "claude-opus-5-5": {
-      "autoCompactWindow": "auto"
-    },
-    "claude-haiku-5-5": {
-      "autoCompactWindow": "auto"
-    },
-    "claude-fable-5-1": {
-      "autoCompactWindow": "auto"
-    },
-    "claude-sonnet-5": {
-      "autoCompactWindow": "auto"
-    },
-    "claude-opus-5": {
-      "autoCompactWindow": "auto"
-    },
-    "claude-fable-5": {
-      "autoCompactWindow": "auto"
-    },
-    "claude-opus-4-8": {
-      "autoCompactWindow": "auto"
-    },
-    "claude-opus-4-7": {
-      "autoCompactWindow": "auto"
-    }
-  },
   "tui": "fullscreen",
   "skipDangerousModePermissionPrompt": true,
   "skipWorkflowUsageWarning": true,

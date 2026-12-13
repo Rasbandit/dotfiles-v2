@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Shared Claude settings come from the repo; the keys in .claude-settings.local-keys stay per machine.
+set -euo pipefail
+src="$CHEZMOI_SOURCE_DIR"
+current=$(cat)
+merged=$(jq -n --slurpfile s "$src/.claude-settings.shared.json" --argjson keys "$(cat "$src/.claude-settings.local-keys")" \
+  --argjson c "${current:-null}" \
+  '($c // {}) as $c | $s[0] + ($c | with_entries(select(.key as $k | $keys | index($k))))')
+# unchanged settings are echoed back byte for byte, so chezmoi sees no diff
+if [[ -n "$current" ]] && jq -e -n --argjson a "$current" --argjson b "$merged" '$a == $b' >/dev/null; then
+  printf '%s\n' "$current"
+else
+  printf '%s\n' "$merged"
+fi
