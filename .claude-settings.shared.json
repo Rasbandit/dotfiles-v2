@@ -227,5 +227,11 @@
   "switchModelsOnFlag": true,
   "agentPushNotifEnabled": true,
   "skipAutoPermissionPrompt": true,
-  "bypassPermissionsAllowed": true
+  "bypassPermissionsAllowed": true,
+  "availableModels": [
+    "opus",
+    "sonnet",
+    "haiku"
+  ],
+  "enforceAvailableModels": true
 }
