@@ -71,6 +71,16 @@
             "statusMessage": "Checking for heavy local commands..."
           }
         ]
+      },
+      {
+        "matcher": "Agent|Workflow",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "~/.claude/hooks/block-fable-subagents.sh",
+            "statusMessage": "Checking subagent model..."
+          }
+        ]
       }
     ],
     "SessionStart": [
