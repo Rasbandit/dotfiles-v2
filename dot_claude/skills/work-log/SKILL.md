@@ -1,6 +1,6 @@
 ---
 name: work-log
-description: Write one or more entries to the daily work log. Use at session start to initialize today's file, and after every meaningful action to append an entry. Trigger on "/work-log", "log this", "log my work", or "add to work log". Also triggers automatically at session start per CLAUDE.md mandate.
+description: Write one or more entries to the daily work log. Use after each finished unit of work to append an entry. Trigger on "/work-log", "log this", "log my work", or "add to work log".
 context: fork
 model: haiku
 argument-hint: [init | <description of work done>]
