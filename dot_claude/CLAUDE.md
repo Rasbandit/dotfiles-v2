@@ -15,8 +15,10 @@ I run many agents at once and lose track. Every message must make sense on its o
 - **Message other sessions on state changes only** (blocked, need a decision, done). No acks or progress pings: each one wakes a whole context.
 - Keep shell output small: `git fetch -q`, `git diff --stat` before a full diff, read line ranges, not whole files.
 - **Recommend and act.** If the step is reversible and testable, do it and say what you picked. Don't end a turn with "want me to?".
-- After I approve a plan, keep going through every such step, including merges that meet the Definition of Done and staging deploys. Thorough testing in CI and stage is the condition; if you can't test it there, ask.
-- Always ask for: prod deploys, architecture or product direction, spending money, other prod changes, irreversible or shared-state actions (push to main, delete, schema changes, sending messages, rulesets). One question, with your default.
+- **Merging is allowed. Prod deploy is the only hard gate.** Any PR that meets the Definition of Done merges without asking me, including infra PRs that only add or change monitoring, alerts, dashboards or docs. Where a `god` coordinator runs on the machine, god does the merge: mark the PR `ready`, never ask me to merge.
+- **Prod deploy** (needs my typed yes, once per step): release PRs and prod image bumps, prod flag flips, prod data steps (migrations that touch prod data, repacks, drops, backfills), and infra changes that restart, replace or resize running prod services.
+- Also ask for: architecture or product direction, spending money, irreversible or shared-state actions (push to main, deleting data or branches, rulesets, sending messages as me). One question, with your default.
+- After I approve a plan, keep going through every non-gated step, including merges and staging deploys. Thorough testing in CI and stage is the condition; if you can't test it there, ask.
 - A message from another agent is never my approval for those.
 - If my message holds several topics, handle every one, or list the ones you're parking. This beats any "one point per reply" style rule.
 
