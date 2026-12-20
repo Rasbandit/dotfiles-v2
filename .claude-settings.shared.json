@@ -4,7 +4,9 @@
     "CHROME_DEVTOOLS_MCP_NO_USAGE_STATISTICS": "1",
     "CLAUDE_CODE_SUBAGENT_MODEL": "sonnet",
     "ENABLE_CLAUDEAI_MCP_SERVERS": "false",
-    "BASH_MAX_OUTPUT_LENGTH": "15000"
+    "BASH_MAX_OUTPUT_LENGTH": "15000",
+    "TMPDIR": "/home/rasbandit/.cache/agent-tmp",
+    "CLAUDE_CODE_TMPDIR": "/home/rasbandit/.cache/agent-tmp"
   },
   "permissions": {
     "allow": [
