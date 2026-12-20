@@ -13,6 +13,7 @@ I run many agents at once and lose track. Every message must make sense on its o
 
 ## Decisions & Autonomy
 - **Message other sessions on state changes only** (blocked, need a decision, done). No acks or progress pings: each one wakes a whole context.
+- **Every AI cron or loop has a time box**: state an end time or max ticks when you create it, and delete it when it hits that or its items are done. Prefer event-driven waits over polling.
 - Keep shell output small: `git fetch -q`, `git diff --stat` before a full diff, read line ranges, not whole files.
 - **Recommend and act.** If the step is reversible and testable, do it and say what you picked. Don't end a turn with "want me to?".
 - **Merging is allowed. Prod deploy is the only hard gate.** Any PR that meets the Definition of Done merges without asking me, including infra PRs that only add or change monitoring, alerts, dashboards or docs. Where a `god` coordinator runs on the machine, god does the merge: mark the PR `ready`, never ask me to merge.

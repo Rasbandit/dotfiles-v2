@@ -17,9 +17,30 @@ block() {
 }
 
 shopt -s nocasematch
-# Allow: remote FastRaid kwsearch test (kwit-*/kwmem-* names only, runs on FastRaid, not this box). Never for the vector DB.
+# Allow: a command whose first word is ssh to FastRaid (the work runs there, not on this box).
+# Never for the vector DB, and never with shell chaining/substitution/redirection outside
+# the quoted ssh argument (conservative: anything unsure is not allowed).
+ssh_only_quoted() {
+  local s=$1 i c st=u nl=$'\n'
+  for ((i = 0; i < ${#s}; i++)); do
+    c=${s:i:1}
+    case $st in
+      u) case $c in
+           "'") st=s ;;
+           '"') st=d ;;
+           ';' | '&' | '|' | '<' | '>' | '(' | ')' | '`' | '$' | '\\' | "$nl") return 1 ;;
+         esac ;;
+      s) [[ $c == "'" ]] && st=u ;;
+      d) case $c in
+           '"') st=u ;;
+           '$' | '`' | '\\' | "$nl") return 1 ;;
+         esac ;;
+    esac
+  done
+  [[ $st == u ]]
+}
 if [[ "$cmd" =~ ^[[:space:]]*ssh[[:space:]]+(-[^[:space:]]+[[:space:]]+)*root@10\.0\.20\.214[[:space:]] ]] \
-   && [[ "$cmd" =~ (kwit-|kwmem-) ]] && ! [[ "$cmd" =~ qdrant ]]; then
+   && ! [[ "$cmd" =~ qdrant ]] && ssh_only_quoted "$cmd"; then
   exit 0
 fi
 [[ "$cmd" =~ docker[[:space:]-]+compose[[:space:]].*(up|build) ]] && block "docker compose up/build"
