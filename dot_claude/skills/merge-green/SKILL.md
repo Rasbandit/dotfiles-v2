@@ -12,9 +12,10 @@ Merge each PR in `$ARGUMENTS` one at a time. Every merge forces a rebase on the 
 
 ## 2. Merge
 - BEHIND main? Rebase LOCALLY in a temp detached worktree (keeps signatures; check `git log --format=%G?`). Use `gh pr update-branch` only for bot PRs. Never `git stash`.
-- Watch CI with one background command that merges only if every check passes AND the head SHA is unchanged:
-  `gh pr merge <n> --squash --match-head-commit <sha>`
-- Never `--auto`, never `--admin`, never merge on red. A known flake gets ONE rerun and a named issue, never a silent retry loop.
+- Merge only with `~/.claude/bin/merge-pr <owner/repo> <n>`, run in the background. It waits for CI, then refuses on a red or missing check, a red main, a review that does not name the full head SHA, or a weaker guard the review does not explain. A hook blocks the usual other ways when an agent runs them as a command (`gh pr merge`, the merge API through `gh api` or `curl`) and pushes to main, except in repos that work on main. It does not see merges inside script files, gh aliases or `ssh`, and lets a command through if it crashes; `merge-pr --audit <owner/repo>` finds those afterwards.
+- `merge-pr --check <owner/repo> <n>` lists what is missing and changes nothing.
+- Main is red and this PR fixes it: `--main-red-ok "<why>"`. The reason is posted on the PR. Never use it for anything else.
+- Refused? Fix the cause. Never work around the script, never `--auto`, never `--admin`. A known flake gets ONE rerun and a named issue, never a silent retry loop.
 - Next PR: rebase onto the new main, repeat.
 
 ## 3. Report

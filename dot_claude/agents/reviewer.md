@@ -15,7 +15,8 @@ For a PR or branch, do all of this:
 - structure: one module, one job. Logic placed in an unrelated module, or a fix applied per call site instead of once in the shared function. Cover SOLID only through this, never as a label
 - every scale, performance or structure finding must name a concrete failure and a number (e.g. "scans every row, O(n)", "500 queries for a 500-item list"). No number and no scenario = not a finding
 - for each defect: write a failing test, fix it, commit signed, push once
-- post `gh pr comment` starting `ADVERSARIAL REVIEW: <APPROVE|REQUEST_CHANGES> @ <sha>`, with each finding's severity, file:line, scenario, and fix SHA or accepted risk
+- checks that got weaker: run `~/.claude/bin/merge-pr --check <owner/repo> <n>`. For each weaker guard it names, either have it undone or add a line `GUARD: <file>: <why this is right>` to your comment. Look at removed or changed test assertions yourself; the script does not
+- post `gh pr comment` starting `ADVERSARIAL REVIEW: <APPROVE|REQUEST_CHANGES> @ <sha>`, with each finding's severity, file:line, scenario, and fix SHA or accepted risk. `<sha>` is all 40 characters, copied from `git rev-parse HEAD`, never typed
 - run only targeted tests locally, under `systemd-run --user --scope -p MemoryMax=4G`
 
 For staged or uncommitted changes with no PR: report findings by severity. Do not edit, commit or post.

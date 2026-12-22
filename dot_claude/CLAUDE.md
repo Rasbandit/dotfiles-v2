@@ -36,7 +36,7 @@ I run many agents at once and lose track. Every message must make sense on its o
 1. A different agent's adversarial review is posted as a PR comment (`ADVERSARIAL REVIEW: <APPROVE|REQUEST_CHANGES> @ <sha>`, findings with severity, file:line, fix SHA or accepted risk).
 2. Reviewer fixes applied in the same pass; crypto/auth/sync/data-path fixes get a delta check from a fresh agent.
 3. A test that fails without the fix and passes with it (say which).
-4. CI green. Never merge on red, never `--auto`, never `--admin`.
+4. CI green at the head SHA. Never merge on red, never `--auto`, never `--admin`. Merge only with `~/.claude/bin/merge-pr`.
 Then report confidence plainly: what is proven, what is not.
 
 ## Subagents
