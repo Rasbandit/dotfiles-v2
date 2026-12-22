@@ -84,8 +84,11 @@ def _read(path):
 
 def named_in(text):
     """The coarse look, for text the reader cannot split."""
-    if re.search(r"\bfuser\s[^\n;|&]*(?<!\S)(-\w*k|--kill)[^\n;|&]*\s0+/(tcp|udp)|\bfuser\s[^\n;|&]*(?<![\w.])0+/(tcp|udp)[^\n;|&]*\s(-\w*k|--kill)", text):
-        return WHY
+    text = text.replace("\\\n", " ")  # a continued line is one call
+    # Two searches per call: one pattern for both takes cubic time. A port or flag that starts the next line counts (xargs input).
+    for call in re.findall(r"\bfuser\s([^\n;|&]*(?:\n(?:0+/(?:tcp|udp)|-\w*k|--kill))?)", text):
+        if re.search(r"(?<!\S)(-\w*k|--kill)", call) and re.search(r"(?<![\w.])0+/(tcp|udp)", call):
+            return WHY
     return None
 
 

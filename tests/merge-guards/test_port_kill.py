@@ -1,5 +1,10 @@
 """`fuser -k 0/tcp` kills every process with an open connection. Nothing here runs fuser: the hook only reads text."""
+import subprocess
+import sys
+
 import pytest
+
+from conftest import CLAUDE
 
 KILLS = [
     "fuser -k 0/tcp",
@@ -30,6 +35,10 @@ KILLS = [
     "ssh root@host fuser -k 0/tcp",
     "grep x y && fuser -k 0/tcp",
     "echo 'open; fuser -k 0/tcp",
+    "echo 'open; fuser -k \\\n0/tcp",
+    "echo 'open; fuser -k \\\n  0/tcp",
+    "echo 'open; fuser 0/tcp \\\n  -k",
+    "echo 'open; xargs fuser -k <<E\n0/tcp\nE",
     "bash bad.sh",
     "bash -euo pipefail bad.sh",
     "cd sub && sh ../bad.sh",
@@ -77,3 +86,11 @@ def test_a_kill_on_any_port_is_blocked_on_every_machine(judge, command):
 def test_other_commands_pass(judge, command):
     done = judge(command)
     assert (done.returncode, done.stderr) == (0, "")
+
+
+@pytest.mark.parametrize("text", ["fuser -k " * 2000, "fuser " * 3000 + "-k " * 3000], ids=["pairs", "runs"])
+def test_unreadable_text_that_repeats_fuser_is_judged_in_linear_time(text):
+    """In a process of its own: the slow pattern ran for more than 25 seconds, past the hook's time limit."""
+    code = f"import sys; sys.path.insert(0, {str(CLAUDE / 'hooks')!r}); import port_kill; print(port_kill.named_in(sys.stdin.read()))"
+    done = subprocess.run([sys.executable, "-B", "-c", code], input="echo ' " + text, capture_output=True, text=True, timeout=5)
+    assert done.stdout == "None\n", done.stderr
