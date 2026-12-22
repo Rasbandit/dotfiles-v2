@@ -10,10 +10,10 @@
         { "name": "rust / commits", "since": "2026-12-20T20:00:00Z" },
         { "name": "rust / secrets", "since": "2026-12-20T20:00:00Z" },
         { "name": "public-boundary", "unless_only": "^([^/]+\\.md|LICENSE[^/]*|docs/(design|img|starter)/.*)$" },
-        { "name": "scope", "unless_only": "^([^/]+\\.md$|LICENSE[^/]*$|docs/(design|img|starter)/)", "since": "2026-12-22T12:00:00Z" },
-        { "name": "sdk", "unless_only": "^([^/]+\\.md$|LICENSE[^/]*$|docs/(design|img|starter)/)", "since": "2026-12-22T12:00:00Z" },
-        { "name": "editor-grammar", "unless_only": "^([^/]+\\.md$|LICENSE[^/]*$|docs/(design|img|starter)/)", "since": "2026-12-22T12:00:00Z" },
-        { "name": "engine-tool", "unless_only": "^([^/]+\\.md$|LICENSE[^/]*$|docs/(design|img|starter)/|Cargo\\.lock$|(sdks|conformance|editors)/|crates/(room-core|rando-session|rando-lsp|sdk-[^/]+)/)", "since": "2026-12-22T12:00:00Z" }
+        { "name": "scope", "unless_only": "^([^/]+\\.md$|LICENSE[^/]*$|docs/(design|img|starter)/)", "since": "2026-12-22T09:14:28Z" },
+        { "name": "sdk", "unless_only": "^([^/]+\\.md$|LICENSE[^/]*$|docs/(design|img|starter)/)", "since": "2026-12-22T09:14:28Z" },
+        { "name": "editor-grammar", "unless_only": "^([^/]+\\.md$|LICENSE[^/]*$|docs/(design|img|starter)/)", "since": "2026-12-22T09:14:28Z" },
+        { "name": "engine-tool", "unless_only": "^([^/]+\\.md$|LICENSE[^/]*$|docs/(design|img|starter)/|Cargo\\.lock$|(sdks|conformance|editors)/|crates/(room-core|rando-session|rando-lsp|sdk-[^/]+)/)", "since": "2026-12-22T09:14:28Z" }
       ]
     },
     "super-randomizer/super-randomizer": {
