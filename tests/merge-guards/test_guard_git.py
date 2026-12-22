@@ -257,3 +257,45 @@ def test_push_follows_subshells_and_variables(hook, clone, tmp_path):
     assert bash(hook, f"(cd {feature} && git status); git push", main).returncode == 2
     assert bash(hook, f"WT={main}; cd $WT && git push", tmp_path).returncode == 2
     assert bash(hook, f"WT={main}\ngit -C \"${{WT}}\" push", tmp_path).returncode == 2
+
+
+@pytest.mark.parametrize("command", [
+    "git checkout main && git merge --ff-only feat/x && git push", "git switch main; git push origin HEAD", "cd sub && git checkout main && git push",
+    "export B=main; git push origin HEAD:$B", "B=main; git push origin \"$B\"", "G=git; $G push origin main",
+    "cd \"$(git rev-parse --show-toplevel)\" && git push origin main", "git checkout -b y; git checkout main; git push",
+])
+def test_blocks_a_push_after_the_line_itself_moves_to_main(hook, clone, command):
+    folder = clone()
+    (folder / "sub").mkdir()
+    assert bash(hook, command, folder).returncode == 2
+
+
+@pytest.mark.parametrize("command", [
+    "git checkout -b fix/y && git push -u origin HEAD", "git switch -c fix/y && git commit --allow-empty -m x && git push -u origin HEAD",
+    "git checkout feat/old && git push", "git checkout main && git pull && git checkout -b fix/y && git push -u origin HEAD",
+])
+def test_a_branch_made_on_the_same_line_may_be_pushed(hook, clone, command):
+    folder = clone("on-main", branch="main")
+    git_run(folder, "branch", "feat/old")
+    assert bash(hook, command, folder).returncode == 0
+
+
+def test_restoring_a_file_does_not_change_the_branch(hook, clone):
+    folder = clone("on-main", branch="main")
+    for command in ("git checkout notes.txt && git push", "git checkout feat/z -- notes.txt && git push"):
+        assert bash(hook, command, folder).returncode == 2
+
+
+def test_variables_do_not_hide_a_merge(hook, tmp_path):
+    for command in ("API=https://api.github.com; curl -X PUT $API/repos/o/r/pulls/1/merge", "M=merge; gh pr $M 1"):
+        assert bash(hook, command, tmp_path).returncode == 2
+
+
+def test_unreadable_merges_with_a_repo_option_or_graphql_are_blocked(hook, tmp_path):
+    for command in ("gh pr -R o/r merge 1; echo 'oops", "gh api graphql -f query='mutation { mergePullRequest(input: {}) { x } }'; echo 'oops"):
+        assert bash(hook, command, tmp_path).returncode == 2
+
+
+@pytest.mark.parametrize("name", ["ayn-thor-setup", "interview-copilot"])  # the first is the repo of the android-gaming folder
+def test_repos_that_work_on_main(hook, clone, name):
+    assert bash(hook, "git push origin main", clone(name, owner="Rasbandit")).returncode == 0

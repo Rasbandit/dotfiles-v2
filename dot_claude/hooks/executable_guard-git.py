@@ -1,11 +1,11 @@
 #!/usr/bin/python3 -Es
 """PreToolUse hook for Bash. Blocks (exit 2):
 - every way to merge a pull request except ~/.claude/bin/merge-pr
-- a push or API write straight to main or master
+- a push or API write straight to main or master, except in the repos that work on main
 - `git commit` in one of the owner's repos whose lefthook hooks are not installed in the clone
 
-Quoting these commands is fine: only commands the shell would run count. A script file that merges
-is not seen; `merge-pr --audit` finds that afterwards. Owners and exceptions: ../merge-rules.json.
+Quoting these commands is fine: only commands the shell would run count. It stops habits, not intent: a script
+file, a gh alias, `ssh`, `find -exec` or text piped into a shell is not seen; `merge-pr --audit` finds that afterwards. Owners and exceptions: ../merge-rules.json.
 
 It runs before every command of every agent, so its own trouble (odd input, a crash, a slow git) lets the
 command through unless the text names a merge. `-Es` keeps a project's Python settings out.
@@ -109,7 +109,25 @@ def git_parts(words, cwd):
     return cwd, words[n] if n < len(words) else "", words[n + 1 :]
 
 
-def push_problem(folder, args):
+def switched_to(folder, args):
+    """The branch a git checkout or switch goes to, or None when it only restores files."""
+    if new := option(args, "-b", "-B", "-c", "-C", "--create", "--orphan"):
+        return new
+    names = [a for a in args if a == "-" or not a.startswith("-")]
+    if len(names) != 1 or "--" in args:
+        return None
+    if names[0] == "-":
+        return git(folder, "rev-parse", "--abbrev-ref", "@{-1}")
+    known = names[0] in MAIN or any(git(folder, "rev-parse", "-q", "--verify", f"refs/{kind}/{names[0]}") for kind in ("heads", "remotes/origin"))
+    return names[0] if known else None
+
+
+def top_of(folder):
+    return git(folder, "rev-parse", "--show-toplevel")
+
+
+def push_problem(folder, args, branch):
+    """branch: the one this push starts from."""
     if {"--dry-run", "-n", "--delete", "-d"} & set(args):
         return None
     takes_value = {"-o", "--push-option", "--repo", "--receive-pack", "--exec"}
@@ -127,7 +145,6 @@ def push_problem(folder, args):
     if {"--all", "--mirror", "--branches"} & set(args):
         targets = MAIN & set((git(folder, "for-each-ref", "--format=%(refname:short)", "refs/heads") or "").split())
     else:
-        branch = git(folder, "symbolic-ref", "--short", "HEAD") or ""
         if not refs:
             refs = [branch]
         targets = set()
@@ -148,7 +165,7 @@ def push_problem(folder, args):
 
 
 def commit_problem(folder):
-    top = git(folder, "rev-parse", "--show-toplevel")
+    top = top_of(folder)
     if not top or not guarded(folder) or not any(os.path.exists(f"{top}/{name}") for name in ("lefthook.yml", ".lefthook.yml")):
         return None
     hook = Path(git(folder, "rev-parse", "--path-format=absolute", "--git-path", "hooks") or top) / "pre-commit"
@@ -166,7 +183,7 @@ def filled(word, variables):
 
 def names_a_merge(command):
     """The coarse look, for text that could not be judged properly."""
-    if re.search(r"\bgh\b[^\n]{0,200}\bpr\s+merge\b|/pulls/\S{1,30}/merge\b", command):
+    if re.search(r"\bgh\b[^\n]{0,200}\bpr\s+((-R|--repo)[ =]\S+\s+)?merge\b|/pulls/\S{1,30}/merge\b|\bmergePullRequest\s*\(", command):
         return f"this command could not be read, and it names a merge. {USE}"
     return None
 
@@ -176,21 +193,32 @@ def problem(command, cwd):
         found = commands(command)
     except Unreadable:
         return names_a_merge(command)
-    variables, outside = dict(os.environ), []
+    variables, outside, branches = dict(os.environ), [], {}  # branches: what this line checked out, per clone
     for words in found:
         if words[0] == "(":
             outside.append((cwd, dict(variables)))
-        elif words[0] == ")":
+            continue
+        if words[0] == ")":
             cwd, variables = outside.pop() if outside else (cwd, variables)
-        elif words[0] == "=":
-            name, _, value = words[1].partition("=")
-            variables[name] = filled(value, variables)
-        elif words[0] in ("cd", "pushd") and len(words) > 1:
-            cwd = os.path.join(cwd, filled(words[1], variables))
+            continue
+        if words[0] in ("=", "export", "declare", "local", "readonly"):
+            for name, equals, value in (word.partition("=") for word in words[1:]):
+                if equals:
+                    variables[name] = filled(value, variables)
+            continue
+        words = [filled(word, variables) for word in words]
+        words[0] = os.path.basename(words[0]) or words[0]
+        if words[0] in ("cd", "pushd") and len(words) > 1:
+            here = words[1] == "$(git rev-parse --show-toplevel)"
+            cwd = (top_of(cwd) if here else None) or os.path.join(cwd, words[1])
         elif words[0] == "git":
-            folder, action, args = git_parts([filled(w, variables) if words[n - 1] == "-C" else w for n, w in enumerate(words)], cwd)
-            if action == "push" and (why := push_problem(folder, args)):
-                return why
+            folder, action, args = git_parts(words, cwd)
+            if action in ("checkout", "switch") and (name := switched_to(folder, args)):
+                branches[top_of(folder)] = name
+            if action == "push":
+                branch = branches.get(top_of(folder)) or git(folder, "symbolic-ref", "--short", "HEAD") or ""
+                if why := push_problem(folder, args, branch):
+                    return why
             if action == "commit" and "--help" not in args and (why := commit_problem(folder)):
                 return why
         elif why := merge_problem(words):
