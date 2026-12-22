@@ -314,3 +314,80 @@ def test_unreadable_merges_with_a_repo_option_or_graphql_are_blocked(hook, tmp_p
 @pytest.mark.parametrize("name", ["ayn-thor-setup", "interview-copilot"])  # the first is the repo of the android-gaming folder
 def test_repos_that_work_on_main(hook, clone, name):
     assert bash(hook, "git push origin main", clone(name, owner="Rasbandit")).returncode == 0
+
+
+@pytest.mark.parametrize("command,code", [
+    ("gh pr merge 1", 0),
+    ("gh pr merge 1 --squash --match-head-commit abc", 0),
+    ("cd ../elsewhere && gh pr merge 1 -R engram-app/engram", 0),
+    ("gh pr merge https://github.com/engram-app/Engram/pull/1", 0),
+    ("gh pr merge 1 --admin", 2),
+    ("gh pr merge 1 --admin=true", 2),
+    ("gh pr merge 1 --auto", 2),
+    ("gh pr merge 1 -R super-randomizer/rando", 2),
+    ("gh pr merge 1 --repo=super-randomizer/rando", 2),
+    ("gh pr merge https://github.com/super-randomizer/rando/pull/1", 2),
+    ("GH_REPO=super-randomizer/rando gh pr merge 1", 2),
+    ("export GH_REPO=super-randomizer/rando; gh pr merge 1", 2),
+    ("gh api -X PUT repos/engram-app/Engram/pulls/1/merge", 2),
+])
+def test_owners_with_a_merge_queue_may_use_gh(hook, clone, command, code):
+    clone("elsewhere")
+    assert bash(hook, command, clone("Engram", owner="engram-app")).returncode == code
+
+
+@pytest.mark.parametrize("command,code", [
+    ("gh pr merge 1 -R super-randomizer/rando --body https://github.com/engram-app/Engram/pull/1", 2),
+    ("gh pr merge 1 -b -Rengram-app/Engram -R super-randomizer/rando", 2),
+    ("gh pr merge 1 -R engram-app/Engram -R super-randomizer/rando", 2),
+    ("gh pr merge 1 -dR super-randomizer/rando", 2),
+    ("gh pr merge 1 -sdRsuper-randomizer/rando", 2),
+    ("gh pr merge https://github.com/super-randomizer/rando/pull/1 -R engram-app/Engram", 2),
+    ("gh pr merge http://github.com/super-randomizer/rando/pull/1", 2),
+    ("gh pr merge https://www.GitHub.com/super-randomizer/rando/pull/1", 2),
+    ("echo https://github.com/super-randomizer/rando/pull/1 | xargs gh pr merge", 2),
+    ("for u in https://github.com/super-randomizer/rando/pull/1; do gh pr merge $u; done", 2),
+    ("cd ../elsewhere && gh pr merge 1", 2),
+    ("cd $UNKNOWN_FOLDER && gh pr merge 1", 2),
+    ("env -C ../elsewhere gh pr merge 1", 2),
+    ("pushd ../elsewhere; pushd ../Engram; popd; gh pr merge 1", 2),
+    ("gh pr merge 1 -b --help --admin", 2),
+    ("gh pr merge 1 -s --auto", 2),
+    ("gh pr merge 1 -R github.com/engram-app/Engram", 0),
+    ("gh pr merge 1 -b 'not --admin' -t --auto", 0),
+    ("for n in 1 2; do gh pr merge $n; done", 0),
+    ("cd ../elsewhere; cd ../Engram && gh pr merge 1", 0),
+])
+def test_a_merge_queue_owner_does_not_open_other_repos(hook, clone, command, code):
+    clone("elsewhere")
+    assert bash(hook, command, clone("Engram", owner="engram-app")).returncode == code
+
+
+def test_a_fork_with_another_upstream_is_not_open(hook, clone):
+    folder = clone("Engram", owner="engram-app")
+    git_run(folder, "remote", "add", "upstream", "https://github.com/super-randomizer/rando.git")
+    assert bash(hook, "gh pr merge 1", folder).returncode == 2
+
+
+@pytest.mark.parametrize("command", [
+    "GIT_DIR=../elsewhere/.git gh pr merge 1",
+    "F='--admin --squash'; gh pr merge 1 $F",
+    "F='-s --auto'; gh pr merge 1 $F",
+])
+def test_variables_do_not_hide_a_merge(hook, clone, command):
+    clone("elsewhere")
+    assert bash(hook, command, clone("Engram", owner="engram-app")).returncode == 2
+
+
+def test_the_repo_set_with_gh_set_default_counts(hook, clone):
+    folder = clone("Engram", owner="engram-app")
+    git_run(folder, "config", "remote.origin.gh-resolved", "base")
+    assert bash(hook, "gh pr merge 1", folder).returncode == 0
+    git_run(folder, "config", "remote.origin.gh-resolved", "super-randomizer/rando")
+    assert bash(hook, "gh pr merge 1", folder).returncode == 2
+
+
+def test_a_merge_queue_owner_keeps_the_other_guards(hook, clone):
+    folder = clone("Engram", owner="engram-app", lefthook=True)
+    assert bash(hook, "git push origin main", folder).returncode == 2
+    assert bash(hook, "git commit -m x", folder).returncode == 2

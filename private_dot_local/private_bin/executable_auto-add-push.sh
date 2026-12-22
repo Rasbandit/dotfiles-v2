@@ -31,9 +31,10 @@ source "$HOME/.bash_functions"
 chezmoi re-add
 
 # re-add skips modify_ scripts, so copy the shared Claude settings back by hand
+# (minus the temp paths: modify_settings.json sets those per machine)
 claude="$HOME/.claude/settings.json"
-if [ -f "$claude" ]; then
-    shared=$(jq --slurpfile k .claude-settings.local-keys 'delpaths([$k[0][] | [.]])' "$claude")
+if [ -s "$claude" ]; then  # an empty file would empty the shared settings on every machine
+    shared=$(jq --slurpfile k .claude-settings.local-keys 'delpaths([$k[0][] | [.]]) | del(.env.TMPDIR, .env.CLAUDE_CODE_TMPDIR)' "$claude")
     jq -e -n --argjson a "$shared" --slurpfile b .claude-settings.shared.json '$a == $b[0]' >/dev/null ||
         printf '%s\n' "$shared" > .claude-settings.shared.json
 fi

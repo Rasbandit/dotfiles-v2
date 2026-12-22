@@ -1,14 +1,16 @@
 #!/usr/bin/python3 -Es
 """PreToolUse hook for Bash. Blocks (exit 2):
-- every way to merge a pull request except ~/.claude/bin/merge-pr
+- every way to merge a pull request except ~/.claude/bin/merge-pr (and plain `gh pr merge` for the owners in gh_merge_ok,
+  whose merge queue merge-pr cannot use)
 - a push or API write straight to main or master, except in the repos that work on main
 - `git commit` in one of the owner's repos whose lefthook hooks are not installed in the clone
+- `fuser -k` on port 0 or a port it cannot read (port_kill.py), also inside a script given to a shell and in `ssh`
 
 Quoting these commands is fine: only commands the shell would run count. It stops habits, not intent: a script
 file, a gh alias, `ssh`, `find -exec` or text piped into a shell is not seen; `merge-pr --audit` finds that afterwards. Owners and exceptions: ../merge-rules.json.
 
 It runs before every command of every agent, so its own trouble (odd input, a crash, a slow git) lets the
-command through unless the text names a merge. `-Es` keeps a project's Python settings out.
+command through unless the text names a merge or a port-zero kill. `-Es` keeps a project's Python settings out.
 
 Switch this and lint-edited.py off, for running sessions too (take the same entries out of the shared settings to keep it off):
   f=~/.claude/settings.json; jq '.hooks[] |= map(select(any(.hooks[]; .command | test("guard-git|lint-edited")) | not))' $f >$f.new && cat $f.new >$f; rm $f.new
@@ -20,8 +22,9 @@ import signal
 import sys
 from pathlib import Path
 
-from repos import git, guarded, is_guarded, main_is_open, slug
-from shell_commands import Unreadable, commands
+import port_kill
+from repos import gh_may_merge, git, guarded, is_guarded, main_is_open, slug
+from shell_commands import Unreadable, steps
 
 MAIN = {"main", "master"}
 USE = "Merge with: ~/.claude/bin/merge-pr OWNER/REPO N (it waits for CI, then checks the review and the guards)."
@@ -89,11 +92,71 @@ def rest_write(program, words):
     return None
 
 
-def merge_problem(words):
+MERGE_VALUES = {"-R": "--repo", "-b": "--body", "-F": "--body-file", "-t": "--subject", "-A": "--author-email", "--match-head-commit": "--match-head-commit"}
+PULL = re.compile(r"https?://(?:www\.)?github\.com/([^/\s]+/[^/\s]+)/pull/", re.I)
+# the merge may run against another repo or folder than this line shows
+ELSEWHERE = re.compile(r"GH_REPO|GIT_DIR|\bpopd\b|\benv\s[^\n;|&]*(-\w*C|--chdir)|--working-directory")
+
+
+def merge_call(rest):
+    """(pull request, repo, switches) of `gh pr merge`, read the way gh does: a value is never a switch, and the last -R counts."""
+    names, repo, switches, at = [], None, set(), 0
+    while at < len(rest):
+        word, at = rest[at], at + 1
+        if re.match(r"(-[dmrs]+|--[\w-]+)\s", word):  # a variable that holds several switches
+            rest, at = word.split() + rest[at:], 0
+            continue
+        if word.startswith("--"):
+            name, equals, value = word.partition("=")
+            if name in MERGE_VALUES.values():
+                if not equals:
+                    value, at = "".join(rest[at : at + 1]), at + 1
+                repo = value if name == "--repo" else repo
+            else:
+                switches.add(name)
+        elif word.startswith("-") and len(word) > 1:
+            for n, letter in enumerate(word[1:], 2):  # -dR o/r is -d -R o/r
+                if "-" + letter in MERGE_VALUES:
+                    value = word[n:].removeprefix("=")
+                    if not word[n:]:
+                        value, at = "".join(rest[at : at + 1]), at + 1
+                    repo = value if letter == "R" else repo
+                    break
+                switches.add("-" + letter)
+        else:
+            names.append(word)
+    return "".join(names[2:3]), repo, switches
+
+
+def merges_with_gh(pull, repo, folder, command):
+    """Whether every repo this merge could go to belongs to an owner in gh_merge_ok."""
+    if ELSEWHERE.search(command) or {"GH_REPO", "GIT_DIR"} & set(os.environ):
+        return False
+    if address := PULL.match(pull):
+        return gh_may_merge(address[1])
+    if "://" in pull:
+        return False
+    targets = [] if pull and not re.search(r"[$`]", pull) else PULL.findall(command)  # from a loop or xargs
+    if repo:
+        targets.append(re.sub(r"^(https?://)?(www\.)?github\.com/", "", repo, flags=re.I))
+    else:  # gh may pick any remote of the clone, `upstream` before `origin`
+        remotes = (git(folder, "remote", "-v") or "").splitlines()
+        targets += [slug(line.split()[1]) for line in remotes] or [None]
+        chosen = (git(folder, "config", "--get-regexp", r"^remote\..*\.gh-resolved$") or "").splitlines()  # gh repo set-default
+        targets += [repo for repo in (line.split()[-1] for line in chosen) if repo != "base"]
+    return all(gh_may_merge(target) for target in targets)
+
+
+def merge_problem(words, folder, command):
     program, rest = words[0], words[1:]
     if program == "gh" or program.startswith("$"):
         bare = [w for n, w in enumerate(rest) if not w.startswith("-") and (n == 0 or rest[n - 1] not in ("-R", "--repo"))]
-        if bare[:2] == ["pr", "merge"] and not {"--help", "-h", "--disable-auto"} & set(rest):
+        if bare[:2] == ["pr", "merge"]:
+            pull, repo, switches = merge_call(rest)
+            if {"--help", "-h", "--disable-auto"} & switches:
+                return None
+            if merges_with_gh(pull, repo, folder, command):
+                return "use plain gh pr merge here, without --admin or --auto." if {"--admin", "--auto"} & switches else None
             return f"gh pr merge skips the checks. {USE}"
         if bare[:1] == ["api"]:
             return rest_write("gh", rest[rest.index("api") + 1 :])
@@ -182,55 +245,37 @@ def commit_problem(folder):
     return f"this clone's git hooks are not installed, so nothing would check the commit. Run once (all its worktrees share it): {fix}"
 
 
-def filled(word, variables):
-    """`~` and variables with a value known here; the others stay, and no folder has such a name."""
-    return re.sub(r"\$(?:\{(\w+)\}|(\w+))", lambda m: variables.get(m[1] or m[2], m[0]), os.path.expanduser(word))
-
-
 def names_a_merge(command):
-    """The coarse look, for text that could not be judged properly."""
     if re.search(r"\bgh\b[^\n]{0,200}\bpr\s+((-R|--repo)[ =]\S+\s+)?merge\b|/pulls/\S{1,30}/merge\b|\bmergePullRequest\s*\(", command):
         return f"this command could not be read, and it names a merge. {USE}"
     return None
 
 
+def coarse(command):
+    """The coarse look, for text that could not be judged properly."""
+    return names_a_merge(command) or port_kill.named_in(command)
+
+
 def problem(command, cwd):
+    branches, left = {}, {}  # what this line checked out and left, per clone
     try:
-        found = commands(command)
-    except Unreadable:
-        return names_a_merge(command)
-    variables, outside, branches, left = dict(os.environ), [], {}, {}  # what this line checked out and left, per clone
-    for words in found:
-        if words[0] == "(":
-            outside.append((cwd, dict(variables)))
-            continue
-        if words[0] == ")":
-            cwd, variables = outside.pop() if outside else (cwd, variables)
-            continue
-        if words[0] in ("=", "export", "declare", "local", "readonly"):
-            for name, equals, value in (word.partition("=") for word in words[1:]):
-                if equals:
-                    variables[name] = filled(value, variables)
-            continue
-        words = [filled(word, variables) for word in words]
-        words[0] = os.path.basename(words[0]) or words[0]
-        if words[0] in ("cd", "pushd") and len(words) > 1:
-            here = words[1] == "$(git rev-parse --show-toplevel)"
-            cwd = (top_of(cwd) if here else None) or os.path.join(cwd, words[1])
-        elif words[0] == "git":
-            folder, action, args = git_parts(words, cwd)
-            if action in ("checkout", "switch", "push"):
-                top = top_of(folder)
-                branch = branches.get(top) or git(folder, "symbolic-ref", "--short", "HEAD") or ""
-                if action == "push":
-                    if why := push_problem(folder, args, branch):
-                        return why
-                elif name := switched_to(folder, action, args, left.get(top)):
-                    branches[top], left[top] = name, branch
-            if action == "commit" and "--help" not in args and (why := commit_problem(folder)):
+        for words, cwd in steps(command, cwd, top_of):
+            if words[0] == "git":
+                folder, action, args = git_parts(words, cwd)
+                if action in ("checkout", "switch", "push"):
+                    top = top_of(folder)
+                    branch = branches.get(top) or git(folder, "symbolic-ref", "--short", "HEAD") or ""
+                    if action == "push":
+                        if why := push_problem(folder, args, branch):
+                            return why
+                    elif name := switched_to(folder, action, args, left.get(top)):
+                        branches[top], left[top] = name, branch
+                if action == "commit" and "--help" not in args and (why := commit_problem(folder)):
+                    return why
+            elif why := merge_problem(words, cwd, command) or port_kill.problem(words, cwd):
                 return why
-        elif why := merge_problem(words):
-            return why
+    except Unreadable:
+        return coarse(command)
     return None
 
 
@@ -256,7 +301,7 @@ def main():
     except Exception as error:  # the type only: the message could quote the command, which may hold a token
         signal.setitimer(signal.ITIMER_REAL, 0)
         print(f"guard-git could not judge this command ({type(error).__name__})", file=sys.stderr)
-        why = names_a_merge(command)
+        why = coarse(command)
     if why:
         print(f"BLOCKED by guard-git: {why}", file=sys.stderr)
         return 2

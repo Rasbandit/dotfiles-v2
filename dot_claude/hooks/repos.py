@@ -32,6 +32,11 @@ def is_guarded(repo):
     return (repo or "").split("/")[0].lower() in [owner.lower() for owner in rules()["guarded_owners"]]
 
 
+def gh_may_merge(repo):
+    """Owners whose merge queue merge-pr cannot use yet."""
+    return (repo or "").split("/")[0].lower() in [owner.lower() for owner in rules().get("gh_merge_ok", [])]
+
+
 def main_is_open(repo):
     """Repos whose own rule is to work on main."""
     return (repo or "").lower() in [name.lower() for name in rules()["push_to_main_ok"]]

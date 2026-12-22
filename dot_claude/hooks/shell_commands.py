@@ -5,6 +5,7 @@ Quoted text, comments and here-documents are never commands, unless a shell is t
 (`bash -c`, `eval`, `bash <<EOF`, `$(...)`, backticks). A script file is not opened.
 ['('] and [')'] mark a subshell, whose `cd` ends with it; ['=', 'A=b'] is an assignment on its own.
 """
+import os
 import re
 
 SHELLS = {"bash", "sh", "zsh", "dash"}
@@ -278,3 +279,35 @@ def commands(text, depth=0):
     for inner in nested:
         result += _inside(inner, depth)
     return result
+
+
+def filled(word, variables):
+    """`~` and variables with a value known here; the others stay, and no folder has such a name."""
+    return re.sub(r"\$(?:\{(\w+)\}|(\w+))", lambda m: variables.get(m[1] or m[2], m[0]), os.path.expanduser(word))
+
+
+def steps(command, cwd, top_of=None):
+    """(words, folder) of each command, with `cd` and the variables set on the line worked out.
+
+    top_of(folder) answers `cd "$(git rev-parse --show-toplevel)"`."""
+    variables, outside = dict(os.environ), []
+    for words in commands(command):
+        if words[0] == "(":
+            outside.append((cwd, dict(variables)))
+        elif words[0] == ")":
+            cwd, variables = outside.pop() if outside else (cwd, variables)
+        elif words[0] in ("=", "export", "declare", "local", "readonly"):
+            for name, equals, value in (word.partition("=") for word in words[1:]):
+                if equals:
+                    variables[name] = filled(value, variables)
+        elif words[0] in ("for", "read"):  # the value is not known here, whatever the environment says
+            for name in words[1:2] if words[0] == "for" else words[1:]:
+                variables.pop(name, None)
+        else:
+            words = [filled(word, variables) for word in words]
+            words[0] = os.path.basename(words[0]) or words[0]
+            if words[0] in ("cd", "pushd") and len(words) > 1:
+                here = top_of and words[1] == "$(git rev-parse --show-toplevel)"
+                cwd = (top_of(cwd) if here else None) or os.path.join(cwd, words[1])
+            else:
+                yield words, cwd
