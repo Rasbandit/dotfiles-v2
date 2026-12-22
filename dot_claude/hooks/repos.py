@@ -3,25 +3,39 @@ import json
 import os
 import re
 import subprocess
+from functools import lru_cache
 from pathlib import Path
 
-RULES = json.loads(Path(os.environ.get("MERGE_RULES") or Path(__file__).resolve().parent.parent / "merge-rules.json").read_text())
+
+@lru_cache
+def rules():
+    """Read on first use, so a broken file cannot stop a hook that does not need it."""
+    return json.loads(Path(os.environ.get("MERGE_RULES") or Path(__file__).resolve().parent.parent / "merge-rules.json").read_text())
 
 
 def git(folder, *args):
-    """Trimmed output, or None when git says no or the folder is gone."""
+    """Trimmed output, or None when git says no, does not answer, or the folder is gone."""
     try:
-        done = subprocess.run(["git", "-C", str(folder), *args], capture_output=True, text=True, timeout=10)
-    except OSError:
+        done = subprocess.run(["git", "-C", str(folder), *args], capture_output=True, text=True, errors="replace", timeout=10)
+    except (OSError, ValueError, subprocess.TimeoutExpired):  # ValueError: a name no file can have
         return None
     return done.stdout.strip() if done.returncode == 0 else None
 
 
-def origin(folder):
-    """OWNER/REPO of the clone's GitHub origin, or None."""
-    match = re.search(r"github\.com[:/]([^/]+/[^/]+?)(\.git)?/?$", git(folder, "remote", "get-url", "origin") or "")
+def slug(url):
+    """OWNER/REPO of a GitHub address, or None."""
+    match = re.search(r"github\.com[:/]([^/]+/[^/]+?)(\.git)?/?$", url or "")
     return match[1] if match else None
 
 
+def is_guarded(repo):
+    return (repo or "").split("/")[0].lower() in [owner.lower() for owner in rules()["guarded_owners"]]
+
+
+def main_is_open(repo):
+    """Repos whose own rule is to work on main."""
+    return (repo or "").lower() in [name.lower() for name in rules()["push_to_main_ok"]]
+
+
 def guarded(folder):
-    return (origin(folder) or "").split("/")[0] in RULES["guarded_owners"]
+    return is_guarded(slug(git(folder, "remote", "get-url", "origin")))

@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/python3 -Es
 """PreToolUse hook for Bash. Blocks (exit 2):
 - every way to merge a pull request except ~/.claude/bin/merge-pr
 - a push or API write straight to main or master
@@ -6,14 +6,18 @@
 
 Quoting these commands is fine: only commands the shell would run count. A script file that merges
 is not seen; `merge-pr --audit` finds that afterwards. Owners and exceptions: ../merge-rules.json.
+
+It runs before every command of every agent, so its own trouble (odd input, a crash, a slow git) lets the
+command through unless the text names a merge. `-Es` keeps a project's Python settings out.
 """
 import json
 import os
 import re
+import signal
 import sys
 from pathlib import Path
 
-from repos import RULES, git, guarded, origin
+from repos import git, guarded, is_guarded, main_is_open, slug
 from shell_commands import Unreadable, commands
 
 MAIN = {"main", "master"}
@@ -33,25 +37,52 @@ def option(words, *names):
     return None
 
 
+GH_VALUES = {"-X", "--method", "-H", "--header", "-f", "-F", "--field", "--raw-field", "--input", "-q", "--jq", "-t", "--template", "--cache",
+             "--hostname", "-p", "--preview"}
+CURL_VALUES = {"-X", "--request", "-H", "--header", "-d", "--data", "--data-raw", "--data-binary", "--data-ascii", "--data-urlencode", "--json",
+               "-F", "--form", "--form-string", "-o", "--output", "-u", "--user", "-A", "--user-agent", "-e", "--referer", "-w", "--write-out",
+               "-T", "--upload-file", "-m", "--max-time", "--retry"}
+CURL_GROUP = re.compile(r"^-[sSfLkiIvgN#]+(?=[XdFTG])")  # -sX PUT is -s -X PUT
+
+
+def endpoint(program, words):
+    """The address a gh api or curl call goes to; text in a body or header is not one."""
+    takes, skip = GH_VALUES if program == "gh" else CURL_VALUES, False
+    for word in words:
+        if skip:
+            skip = False
+        elif word in takes:
+            skip = True
+        elif not word.startswith("-") and (program == "gh" or re.match(r"(https?://)?api\.github\.com/", word)):
+            return word
+    return ""
+
+
 def rest_write(program, words):
     """Why a gh api or curl call is refused, or None."""
-    text = " ".join(words)
-    if program == "gh" and "graphql" in words or "/graphql" in text:
-        if re.search(r"\b(mergePullRequest|enablePullRequestAutoMerge|mergeBranch|enqueuePullRequest)\b", text):
+    if program == "curl":
+        words = [CURL_GROUP.sub("-", w) for w in words]
+    path, text = endpoint(program, words), " ".join(words)
+    if re.search(r"(^|/)graphql$", path):
+        if re.search(r"\b(mergePullRequest|enablePullRequestAutoMerge|mergeBranch|enqueuePullRequest)\s*\(", text):
             return f"this merges through GraphQL. {USE}"
         return None
-    fields = any(re.match(r"(-f|-F|-d|--field|--raw-field|--input|--data)", w) for w in words)
+    sends = r"-[fF]|--(raw-)?field|--input" if program == "gh" else r"-[dF]|--(data|json|form)"  # curl -f is --fail
+    fields = any(re.match(sends, w) for w in words) and "-G" not in words
     method = (option(words, "-X", "--method", "--request") or ("POST" if fields else "GET")).upper()
     if method == "GET":
         return None
-    if re.search(r"/pulls/[^/\s]+/merge(\s|$|\?)", text) or re.search(r"/merges(\s|$)", text):
+    if re.search(r"/pulls/[^/]+/merge/?(\?|$)|/merges/?(\?|$)", path):
         return f"this merges through the API. {USE}"
-    if re.search(r"/git/refs/heads/(main|master)(\s|$)", text):
+    repo = re.search(r"(?:^|/)repos/([^/]+/[^/]+)/", path)
+    if repo and main_is_open(repo[1]):
+        return None
+    if re.search(r"/git/refs/heads/(main|master)/?(\?|$)", path):
         return "this moves main through the API. Open a pull request."
-    if "/contents/" in text and method in ("PUT", "DELETE"):
-        branch = re.search(r"\bbranch=(\S+)", text)
-        if not branch or branch[1] in MAIN:
-            return "this commits to main through the API. Push a branch and open a pull request."
+    if "/contents/" in path and method in ("PUT", "DELETE"):
+        branch = re.search(r"\bbranch=(\S+)|\"branch\"\s*:\s*\"([^\"]+)", text)
+        if not branch or (branch[1] or branch[2]) in MAIN:
+            return "this commits to main through the API. Push a branch, name it with -f branch=NAME, and open a pull request."
     return None
 
 
@@ -63,7 +94,7 @@ def merge_problem(words):
             return f"gh pr merge skips the checks. {USE}"
         if bare[:1] == ["api"]:
             return rest_write("gh", rest[rest.index("api") + 1 :])
-    if program == "curl" and "api.github.com" in " ".join(rest):
+    if program == "curl":
         return rest_write("curl", rest)
     return None
 
@@ -79,7 +110,7 @@ def git_parts(words, cwd):
 
 
 def push_problem(folder, args):
-    if {"--dry-run", "-n", "--delete", "-d", "--tags"} & set(args):
+    if {"--dry-run", "-n", "--delete", "-d"} & set(args):
         return None
     takes_value = {"-o", "--push-option", "--repo", "--receive-pack", "--exec"}
     names, skip = [], False
@@ -91,6 +122,8 @@ def push_problem(folder, args):
         elif not arg.startswith("-"):
             names.append(arg)
     remote, refs = (names[0] if names else "origin"), names[1:]
+    if "--tags" in args and not refs:
+        return None
     if {"--all", "--mirror", "--branches"} & set(args):
         targets = MAIN & set((git(folder, "for-each-ref", "--format=%(refname:short)", "refs/heads") or "").split())
     else:
@@ -102,11 +135,14 @@ def push_problem(folder, args):
             target = ref.lstrip("+").split(":")[-1].removeprefix("refs/heads/")
             targets.add(branch if target in ("HEAD", "@") else target)
         targets &= MAIN
-    if not targets or not guarded(folder) or origin(folder) in RULES["push_to_main_ok"]:
+    if not targets:
         return None
-    if git(folder, "remote", "get-url", remote) is None and not re.search(r"github\.com", remote):
-        return None  # a local path or a test remote
-    if not any(git(folder, "rev-parse", "-q", "--verify", f"refs/remotes/origin/{name}") for name in targets):
+    url = git(folder, "remote", "get-url", "--push", remote)
+    repo = slug(url or remote)
+    if not is_guarded(repo) or main_is_open(repo):
+        return None  # someone else's, a local path, or a repo that works on main
+    known = remote if url else "origin"
+    if not any(git(folder, "rev-parse", "-q", "--verify", f"refs/remotes/{known}/{name}") for name in targets):
         return None  # the first push of a new repo
     return f"this pushes straight to {', '.join(sorted(targets))}. Push a branch, open a pull request, then use merge-pr."
 
@@ -123,18 +159,36 @@ def commit_problem(folder):
     return f"this clone's git hooks are not installed, so nothing would check the commit. Run once (all its worktrees share it): {fix}"
 
 
+def filled(word, variables):
+    """`~` and variables with a value known here; the others stay, and no folder has such a name."""
+    return re.sub(r"\$(?:\{(\w+)\}|(\w+))", lambda m: variables.get(m[1] or m[2], m[0]), os.path.expanduser(word))
+
+
+def names_a_merge(command):
+    """The coarse look, for text that could not be judged properly."""
+    if re.search(r"\bgh\b[^\n]{0,200}\bpr\s+merge\b|/pulls/\S{1,30}/merge\b", command):
+        return f"this command could not be read, and it names a merge. {USE}"
+    return None
+
+
 def problem(command, cwd):
     try:
         found = commands(command)
     except Unreadable:
-        if re.search(r"\bgh\b[^\n]*\bpr\s+merge\b|/pulls/\S+/merge\b", command):
-            return f"this command could not be read, and it names a merge. {USE}"
-        return None
+        return names_a_merge(command)
+    variables, outside = dict(os.environ), []
     for words in found:
-        if words[0] in ("cd", "pushd") and len(words) > 1:
-            cwd = os.path.join(cwd, os.path.expanduser(words[1]))
+        if words[0] == "(":
+            outside.append((cwd, dict(variables)))
+        elif words[0] == ")":
+            cwd, variables = outside.pop() if outside else (cwd, variables)
+        elif words[0] == "=":
+            name, _, value = words[1].partition("=")
+            variables[name] = filled(value, variables)
+        elif words[0] in ("cd", "pushd") and len(words) > 1:
+            cwd = os.path.join(cwd, filled(words[1], variables))
         elif words[0] == "git":
-            folder, action, args = git_parts(words, cwd)
+            folder, action, args = git_parts([filled(w, variables) if words[n - 1] == "-C" else w for n, w in enumerate(words)], cwd)
             if action == "push" and (why := push_problem(folder, args)):
                 return why
             if action == "commit" and "--help" not in args and (why := commit_problem(folder)):
@@ -144,11 +198,29 @@ def problem(command, cwd):
     return None
 
 
+class TooSlow(Exception):
+    pass
+
+
+def give_up(*_):
+    raise TooSlow
+
+
 def main():
-    call = json.load(sys.stdin)
-    if call.get("tool_name") not in ("Bash", "Monitor"):
-        return 0
-    why = problem(call.get("tool_input", {}).get("command") or "", call.get("cwd") or os.getcwd())
+    command = ""
+    signal.signal(signal.SIGALRM, give_up)
+    signal.setitimer(signal.ITIMER_REAL, float(os.environ.get("GUARD_GIT_TIMEOUT", "5")))
+    try:
+        call = json.loads(sys.stdin.buffer.read())
+        if call.get("tool_name") not in ("Bash", "Monitor"):
+            return 0
+        command = (call.get("tool_input") or {}).get("command") or ""
+        why = problem(command, call.get("cwd") or "/")
+        signal.setitimer(signal.ITIMER_REAL, 0)
+    except Exception as error:  # the type only: the message could quote the command, which may hold a token
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        print(f"guard-git could not judge this command ({type(error).__name__})", file=sys.stderr)
+        why = names_a_merge(command)
     if why:
         print(f"BLOCKED by guard-git: {why}", file=sys.stderr)
         return 2

@@ -3,10 +3,12 @@
 commands('cd x && git commit -m "gh pr merge 1"') gives [['cd','x'], ['git','commit','-m','gh pr merge 1']].
 Quoted text, comments and here-documents are never commands, unless a shell is told to run them
 (`bash -c`, `eval`, `bash <<EOF`, `$(...)`, backticks). A script file is not opened.
+['('] and [')'] mark a subshell, whose `cd` ends with it; ['=', 'A=b'] is an assignment on its own.
 """
 import re
 
 SHELLS = {"bash", "sh", "zsh", "dash"}
+RUNNERS = {"op", "mise", "direnv", "uv"}  # these run what follows `--`
 KEYWORDS = {"if", "then", "elif", "else", "while", "until", "do", "!", "{", "}", "time", "fi", "done", "coproc"}
 # wrapper: options that take a value
 WRAPPERS = {
@@ -22,7 +24,9 @@ class Unreadable(Exception):
     """Quotes or brackets do not close: bash would not run it either, or this reader is wrong."""
 
 
-HEREDOC = re.compile(r"<<(-?)\s*(['\"]?)([\w.-]+)\2")
+HEREDOC = re.compile(r"<<(-?)\s*(['\"]?)(?!\d)([\w.-]+)\2")  # 1 << 2 is a sum
+ANSI = re.compile(r"\$'((?:[^'\\]|\\.)*)'", re.S)  # $'it\'s'
+LETTERS = re.compile(r"[^\s\\'\"$`<>&;|()]+")
 
 
 def _heredoc_text(text, i, mark, dash):
@@ -45,6 +49,12 @@ def _until_paren(text, i):
         c = text[i]
         if c == "\\":
             i += 1
+        elif match := ANSI.match(text, i):
+            i = match.end() - 1
+        elif c == "#" and text[i - 1] in " \t\n;(":
+            i = text.find("\n", i) - 1
+            if i < 0:
+                raise Unreadable
         elif c == "'":
             i = text.find("'", i + 1)
             if i < 0:
@@ -149,8 +159,9 @@ def _split(text):
         elif c == '"':
             value, i = _double(text, i + 1, nested)
             word = (word or "") + value
-        elif text.startswith("$'", i):
-            i += 1
+        elif match := ANSI.match(text, i):
+            word = (word or "") + re.sub(r"\\(.)", lambda m: {"n": "\n", "t": "\t"}.get(m[1], m[1]), match[1], flags=re.S)
+            i = match.end()
         elif c == "$":
             value, i = _dollar(text, i, nested)
             word = (word or "") + value
@@ -196,13 +207,16 @@ def _split(text):
             heredocs = []
         elif c in ";|&()":
             end_command()
+            if c in "()":
+                found.append(([c], {"text": ""}))
             i += 1
         elif c.isspace():
             end_word()
             i += 1
         else:
-            word = (word or "") + c
-            i += 1
+            run = LETTERS.match(text, i)[0]
+            word = (word or "") + run
+            i += len(run)
     end_command()
     return found, nested
 
@@ -219,7 +233,11 @@ def _plain(words):
             kept.append(word)
     while kept:
         first = kept[0].rsplit("/", 1)[-1]
-        if first in KEYWORDS or ASSIGNMENT.match(kept[0]):
+        if first == "function":
+            kept = kept[2:]
+        elif first in RUNNERS and "--" in kept:
+            kept = kept[kept.index("--") + 1 :]
+        elif first in KEYWORDS or ASSIGNMENT.match(kept[0]):
             kept = kept[1:]
         elif first in WRAPPERS:
             takes, kept = WRAPPERS[first], kept[1:]
@@ -232,6 +250,10 @@ def _plain(words):
     return []
 
 
+def _inside(text, depth):
+    return [["("], *commands(text, depth + 1), [")"]]
+
+
 def commands(text, depth=0):
     if depth > 6:
         raise Unreadable
@@ -241,16 +263,18 @@ def commands(text, depth=0):
         plain = _plain(words)
         if plain:
             result.append(plain)
+        elif words and all(ASSIGNMENT.match(word) for word in words):
+            result += [["=", word] for word in words]
         if plain and plain[0] in SHELLS:
             for n, word in enumerate(plain[1:], 1):
                 if re.fullmatch(r"-[a-z]*c[a-z]*", word) and n + 1 < len(plain):
-                    result += commands(plain[n + 1], depth + 1)
+                    result += _inside(plain[n + 1], depth)
                     break
             else:
                 if body["text"]:
-                    result += commands(body["text"], depth + 1)
+                    result += _inside(body["text"], depth)
         elif plain and plain[0] == "eval":
             result += commands(" ".join(plain[1:]), depth + 1)
     for inner in nested:
-        result += commands(inner, depth + 1)
+        result += _inside(inner, depth)
     return result

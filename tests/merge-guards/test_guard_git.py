@@ -1,5 +1,10 @@
+import json
+import os
+import subprocess
+import time
+
 import pytest
-from conftest import git_run
+from conftest import CLAUDE, git_run
 
 from shell_commands import commands
 
@@ -158,3 +163,97 @@ def test_commit_is_free_elsewhere(hook, clone, tmp_path):
     git_run(fixture, "init", "-q")
     (fixture / "lefthook.yml").write_text("")
     assert bash(hook, "git commit --no-verify -m x", fixture).returncode == 0
+
+
+def raw(text, **env):
+    """Run the way Claude Code does: the file itself, with whatever environment the session has."""
+    return subprocess.run([str(CLAUDE / "hooks/executable_guard-git.py")], input=text, capture_output=True, text=True, env={**os.environ, **env}, timeout=30)
+
+
+def call(command, cwd="/"):
+    return json.dumps({"tool_name": "Bash", "cwd": cwd, "tool_input": {"command": command}})
+
+
+@pytest.mark.parametrize("text", [
+    "", "{", '{"tool_name": "Bash", "tool_input": null}', call("git push", "/x\0y"), call("cd '\ud800' && git push"), call('"$(' * 600 + "x" + ')"' * 600),
+], ids=["empty", "broken", "null", "nul", "surrogate", "nested"])
+def test_input_it_cannot_judge_never_stops_an_agent(text):
+    assert raw(text).returncode == 0
+
+
+def test_a_missing_or_broken_rules_file_never_stops_an_agent(clone, tmp_path):
+    (tmp_path / "broken.json").write_text("{")
+    for rules in ("/nowhere.json", str(tmp_path / "broken.json")):
+        assert raw(call("ls"), MERGE_RULES=rules).returncode == 0
+        assert raw(call("git push origin main", str(clone(f"r{len(rules)}"))), MERGE_RULES=rules).returncode == 0
+        assert raw(call("gh pr merge 1"), MERGE_RULES=rules).returncode == 2
+
+
+def test_a_projects_python_settings_do_not_reach_the_hook(tmp_path):
+    (tmp_path / "json.py").write_text("raise SystemExit(1)")
+    assert raw(call("ls"), PYTHONPATH=str(tmp_path)).returncode == 0
+    assert raw(call("ls"), PYTHONHOME="/nowhere").returncode == 0
+
+
+def test_a_huge_word_is_read_fast():
+    start = time.monotonic()
+    assert raw(call("echo " + "a" * 2_000_000)).returncode == 0
+    assert time.monotonic() - start < 2
+
+
+def test_a_slow_judgement_gives_up_and_still_sees_a_merge(tmp_path):
+    slow = tmp_path / "git"
+    slow.write_text("#!/bin/sh\nexec sleep 9\n")
+    slow.chmod(0o755)
+    env = {"PATH": f"{tmp_path}:{os.environ['PATH']}", "GUARD_GIT_TIMEOUT": "0.3"}
+    start = time.monotonic()
+    assert raw(call("git push origin main"), **env).returncode == 0
+    assert raw(call("git push origin main; gh pr merge 1"), **env).returncode == 2
+    assert time.monotonic() - start < 4
+
+
+@pytest.mark.parametrize("command", [
+    "curl -sX PUT https://api.github.com/repos/o/r/pulls/1/merge", "curl -sXPUT https://api.github.com/repos/o/r/pulls/1/merge",
+    "curl --json '{}' https://api.github.com/repos/o/r/merges", "op run --env-file=x -- gh pr merge 1", "function f { gh pr merge 1; }; f",
+    "bash -c $'echo it\\'s\\'\\ngh pr merge 1'", "(( x = 1 << 2 ))\ngh pr merge 1",
+])
+def test_blocks_merges_written_in_less_common_ways(hook, tmp_path, command):
+    assert bash(hook, command, tmp_path).returncode == 2
+
+
+@pytest.mark.parametrize("command", [
+    "gh api -X POST repos/o/r/pulls/3/comments -f body='see /pulls/5/merge now'", "gh api repos/o/r/issues/1/comments -f body='x /git/refs/heads/main '",
+    "curl -fsSL https://api.github.com/repos/o/r/git/refs/heads/main", "curl -fsS https://api.github.com/repos/o/r/pulls/1/merge",
+    "curl -X PUT https://api.github.com/repos/o/r/contents/a -d '{\"branch\": \"docs/x\", \"message\": \"m\"}'",
+    "curl -X POST -d 'https://api.github.com/repos/o/r/pulls/1/merge' https://example.com",
+    "gh api graphql -f query='mutation { addComment(input: {body: \"mergePullRequest is blocked\"}) { clientMutationId } }'",
+    "git commit -m $'don\\'t use\ngh pr merge 1'", "x=$(\n# it's fine\nls)\necho 'gh pr merge 1'",
+    "gh api -X PUT repos/Rasbandit/dotfiles-v2/contents/a -f message=x",
+])
+def test_leaves_mentions_and_reads_in_api_calls_alone(hook, tmp_path, command):
+    done = bash(hook, command, tmp_path)
+    assert (done.returncode, done.stderr) == (0, "")
+
+
+def test_push_with_tags_is_still_a_push(hook, clone):
+    folder = clone("on-main", branch="main")
+    assert bash(hook, "git push origin main --tags", folder).returncode == 2
+    assert bash(hook, "git push --tags", folder).returncode == 0
+
+
+def test_push_is_judged_by_the_remote_it_goes_to(hook, clone, tmp_path):
+    folder = clone()
+    git_run(folder, "remote", "add", "backup", str(tmp_path / "backup.git"))
+    git_run(folder, "remote", "add", "fork", "https://github.com/someone/repo.git")
+    for remote in ("backup", "fork", str(tmp_path / "backup.git")):
+        assert bash(hook, f"git push {remote} main", folder).returncode == 0
+    for url in ("https://github.com/super-randomizer/repo", "git@github.com:Super-Randomizer/repo.git"):
+        assert bash(hook, f"git push {url} HEAD:main", folder).returncode == 2
+
+
+def test_push_follows_subshells_and_variables(hook, clone, tmp_path):
+    main, feature = clone("on-main", branch="main"), clone("on-branch")
+    assert bash(hook, f"(cd {main} && git status); git push", feature).returncode == 0
+    assert bash(hook, f"(cd {feature} && git status); git push", main).returncode == 2
+    assert bash(hook, f"WT={main}; cd $WT && git push", tmp_path).returncode == 2
+    assert bash(hook, f"WT={main}\ngit -C \"${{WT}}\" push", tmp_path).returncode == 2
