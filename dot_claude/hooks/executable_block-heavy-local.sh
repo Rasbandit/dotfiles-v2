@@ -16,7 +16,6 @@ block() {
   exit 2
 }
 
-shopt -s nocasematch
 # Allow: a command whose first word is ssh to FastRaid (the work runs there, not on this box).
 # Never for the vector DB, and never with shell chaining/substitution/redirection outside
 # the quoted ssh argument (conservative: anything unsure is not allowed).
@@ -39,6 +38,64 @@ ssh_only_quoted() {
   done
   [[ $st == u ]]
 }
+
+# fuser with a kill flag on port 0 matches every process with an open TCP connection.
+# Runs before the ssh allow and while matching is case-sensitive (-k is not -KILL).
+# stdin = shell text; status 0 = it holds such a call (or one with a variable port).
+fuser_port_zero() {
+  local calls
+  calls=$(LC_ALL=C sed -e ':a' -e '/\\$/{N;s/\\\n//;ba}' \
+    | LC_ALL=C grep -av '^[[:space:]]*#' \
+    | LC_ALL=C sed -E 's/\\[nt]/\n/g; s/["'\''\\`]//g; s/[0-9]*>&[0-9-]?|&>/ /g; s/[;&|]/\n/g' \
+    | LC_ALL=C grep -aoE '(^|[^[:alnum:]_.-])fuser[[:space:]].*' \
+    | LC_ALL=C grep -aE 'fuser[[:space:]]+(.*[[:space:]])?(-[[:alnum:]]*k[[:alnum:]]*|--kill)($|[[:space:])])') || return 1
+  LC_ALL=C grep -qaE \
+    -e '(^|[[:space:]=:,({])0+/(tcp|udp)' \
+    -e '\$[^[:space:]]*/(tcp|udp)' \
+    -e '(^|[[:space:]=]|-n)(tcp|udp)[[:space:]]+((-[[:alnum:]-]+|[0-9]+)[[:space:]]+)*(0+($|[^0-9./])|\$)' \
+    <<<"$calls"
+}
+block_fuser() {
+  echo "BLOCKED by block-heavy-local: $1 does fuser with a kill flag on port 0 or a variable port, and port 0 kills every process with an open TCP connection, including every Claude session. Use a literal port number, or kill only a pid you started." >&2
+  exit 2
+}
+# A lone echo/grep/commit with nothing unquoted to chain or redirect only mentions the text.
+text_only='^[[:space:]]*(echo|printf|grep|rg|git[[:space:]]+commit)[[:space:]]'
+if [[ "$cmd" == *fuser* ]] && ! { [[ "$cmd" =~ $text_only ]] && ssh_only_quoted "$cmd"; }; then
+  fuser_port_zero <<<"$cmd" && block_fuser "this command"
+fi
+# Scripts run by name (bash x.sh, sh x.sh, timeout N bash x.sh): scan existing files up to 200 KB.
+if [[ "$cmd" =~ (^|[^[:alnum:]_.-])(ba)?sh[[:space:]] ]]; then
+  read -r -d '' -a words <<<"${cmd//[;&|()<]/ ; }" || true
+  dir=${hook_cwd:-$PWD} prev="" shell=0
+  for word in "${words[@]}"; do
+    word=${word//[\"\']/}
+    word=${word/#\~/$HOME}
+    word=${word/#\$HOME/$HOME}
+    if ((shell)); then
+      case $word in
+        -*o) prev=$word; continue ;;
+        -*c*) shell=0 ;;
+        -*) ;;
+        *)
+          if [[ $prev != -*o ]]; then
+            shell=0
+            [[ $word == /* ]] || word=$dir/$word
+            if [[ -f $word && -r $word ]] && (($(stat -Lc %s -- "$word" 2>/dev/null || echo 999999) <= 204800)) && grep -qa fuser -- "$word"; then
+              fuser_port_zero <"$word" && block_fuser "the script $word"
+            fi
+          fi ;;
+      esac
+    elif [[ $word == @(bash|sh|*/bash|*/sh) ]]; then
+      shell=1
+    elif [[ $prev == cd ]]; then
+      [[ $word == /* ]] && dir=$word || dir=$dir/$word
+    fi
+    prev=$word
+  done
+fi
+
+shopt -s nocasematch
 if [[ "$cmd" =~ ^[[:space:]]*ssh[[:space:]]+(-[^[:space:]]+[[:space:]]+)*root@10\.0\.20\.214[[:space:]] ]] \
    && ! [[ "$cmd" =~ qdrant ]] && ssh_only_quoted "$cmd"; then
   exit 0
