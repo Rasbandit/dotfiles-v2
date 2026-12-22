@@ -1,0 +1,160 @@
+import pytest
+from conftest import git_run
+
+from shell_commands import commands
+
+MERGES = [
+    "gh pr merge 1 --squash",
+    "gh pr merge 1 --squash --match-head-commit abc",
+    "gh -R o/r pr merge 1",
+    "gh pr -R o/r merge 1",
+    "gh pr merge 1 --admin",
+    "gh pr merge --auto 1",
+    "until gh pr checks 1; do sleep 9; done && gh pr merge 1",
+    "timeout 30 gh pr merge 1",
+    "FOO=1 env BAR=2 gh pr merge 1",
+    "/usr/bin/gh pr merge 1",
+    "bash -c 'gh pr merge 1'",
+    "bash -lc \"gh pr merge 1\"",
+    "eval 'gh pr merge 1'",
+    "bash <<'EOF'\ngh pr merge 1\nEOF",
+    "out=$(gh pr merge 1)",
+    "echo \"$(gh pr merge 1)\"",
+    "echo `gh pr merge 1`",
+    "echo 1 | xargs -n 1 gh pr merge",
+    "for n in 1 2; do gh pr merge $n --squash; done",
+    "if true; then gh pr merge 1; fi",
+    "merge_it() { gh pr merge 1; }; merge_it",
+    "gh pr \\\n  merge 1",
+    "gh api -X PUT repos/$R/pulls/337/merge -f merge_method=squash -f sha=$SHA",
+    "gh api --method=PUT repos/o/r/pulls/1/merge",
+    "gh api repos/o/r/pulls/1/merge -XPUT",
+    "gh api repos/o/r/merges -f base=main -f head=x",
+    "gh api graphql -f query='mutation { mergePullRequest(input: {pullRequestId: \"x\"}) { clientMutationId } }'",
+    "gh api graphql -f query='mutation { enablePullRequestAutoMerge(input: {}) { clientMutationId } }'",
+    "curl -X PUT -H \"Authorization: Bearer $T\" https://api.github.com/repos/o/r/pulls/1/merge",
+    "gh api -X PATCH repos/o/r/git/refs/heads/main -f sha=abc",
+    "gh api -X PUT repos/o/r/contents/a.txt -f message=x -f content=eA==",
+]
+QUOTES = [
+    "echo 'gh pr merge 1'",
+    "git log --grep 'gh pr merge'",
+    "grep -rn \"gh pr merge\" .",
+    "rg 'pulls/.*/merge' docs",
+    "gh pr comment 1 --body 'do not use gh pr merge; use merge-pr'",
+    "gh pr create --title x --body \"$(cat <<'EOF'\nRun gh pr merge 1 never.\nIt's fine\nEOF\n)\"",
+    "cat > notes.md <<'EOF'\ngh pr merge 1\nEOF",
+    "# gh pr merge 1\nls",
+    "gh pr merge --help",
+    "gh pr view 1; gh pr checks 1",
+    "gh api repos/o/r/pulls/1/merge",
+    "gh api repos/o/r/pulls/1 --jq .merged",
+    "gh api -X POST repos/o/r/issues/1/comments -f body='gh pr merge'",
+    "gh api graphql -f query='{ viewer { login } }'",
+    "~/.claude/bin/merge-pr o/r 1",
+    "python3 -c 'print(\"gh pr merge\")'",
+    "awk '{print $1}' <<< 'gh pr merge 1'",
+    "git merge origin/main",
+    "gh api -X PUT repos/o/r/contents/a.txt -f branch=docs/x -f message=x",
+]
+
+
+def bash(hook, command, cwd):
+    return hook("executable_guard-git.py", tool_name="Bash", cwd=str(cwd), tool_input={"command": command})
+
+
+@pytest.mark.parametrize("command", MERGES)
+def test_blocks_other_ways_to_merge(hook, tmp_path, command):
+    done = bash(hook, command, tmp_path)
+    assert done.returncode == 2, done.stderr
+    assert "BLOCKED by guard-git" in done.stderr
+
+
+@pytest.mark.parametrize("command", QUOTES)
+def test_leaves_quoted_words_and_reads_alone(hook, tmp_path, command):
+    done = bash(hook, command, tmp_path)
+    assert (done.returncode, done.stderr) == (0, "")
+
+
+def test_unreadable_command_that_names_a_merge_is_blocked(hook, tmp_path):
+    assert bash(hook, "gh pr merge 1 --subject 'oops", tmp_path).returncode == 2
+    assert bash(hook, "echo 'oops", tmp_path).returncode == 0
+
+
+def test_commands_reads_like_bash():
+    assert commands("a 'b c' \"d $x\" >f 2>&1 && time e # f") == [["a", "b c", "d $x"], ["e"]]
+
+
+@pytest.mark.parametrize("command", [
+    "git push origin main", "git push -q origin HEAD:main", "git push origin +HEAD:refs/heads/main", "git push --force origin main",
+    "git push origin feat/x:main", "git push --all", "git push origin feat/x main",
+])
+def test_blocks_push_to_main(hook, clone, command):
+    done = bash(hook, command, clone())
+    assert done.returncode == 2 and "straight to main" in done.stderr
+
+
+@pytest.mark.parametrize("command", ["git push", "git push origin HEAD", "git push -u origin"])
+def test_bare_push_depends_on_the_branch(hook, clone, command):
+    assert bash(hook, command, clone("on-main", branch="main")).returncode == 2
+    assert bash(hook, command, clone("on-branch")).returncode == 0
+
+
+def test_push_follows_cd_and_dash_c(hook, clone, tmp_path):
+    folder = clone("on-main", branch="main")
+    assert bash(hook, f"cd {folder} && git push", tmp_path).returncode == 2
+    assert bash(hook, f"git -C {folder} push", tmp_path).returncode == 2
+
+
+@pytest.mark.parametrize("command", [
+    "git push -u origin feat/x", "git push origin feat/main", "git push origin main:feat/copy", "git push --dry-run origin main",
+    "git push origin --tags", "git commit --allow-empty -m 'git push origin main'",
+])
+def test_allows_other_pushes(hook, clone, command):
+    assert bash(hook, command, clone()).returncode == 0
+
+
+def test_push_to_main_exceptions(hook, clone):
+    assert bash(hook, "git push origin main", clone("dotfiles-v2", owner="Rasbandit")).returncode == 0  # its own rule
+    assert bash(hook, "git push origin main", clone("other", owner="someone")).returncode == 0
+    new = clone("new", branch="main")
+    git_run(new, "update-ref", "-d", "refs/remotes/origin/main")
+    assert bash(hook, "git push -u origin main", new).returncode == 0  # the first push
+
+
+@pytest.mark.parametrize("command", ["git commit -m x", "git -c a.b=c commit -m x", "LEFTHOOK=0 git commit -m x", "git add -A && git commit -qm x"])
+def test_commit_needs_installed_hooks(hook, clone, command):
+    done = bash(hook, command, clone("bare", lefthook=True))
+    assert done.returncode == 2 and "lefthook install" in done.stderr
+    assert bash(hook, command, clone("set-up", lefthook=True, hooks=True)).returncode == 0
+
+
+def test_a_hook_git_would_not_run_counts_as_missing(hook, clone):
+    folder = clone(lefthook=True, hooks=True)
+    (folder / ".git/hooks/pre-commit").chmod(0o644)
+    assert bash(hook, "git commit -m x", folder).returncode == 2
+
+
+def test_commit_names_a_stale_hooks_path(hook, clone):
+    folder = clone(lefthook=True, hooks=True)
+    git_run(folder, "config", "core.hooksPath", ".githooks")
+    done = bash(hook, "git commit -m x", folder)
+    assert done.returncode == 2 and "--unset core.hooksPath" in done.stderr
+
+
+def test_commit_in_a_worktree_uses_the_shared_hooks(hook, clone, tmp_path):
+    folder = clone(lefthook=True, hooks=True)
+    git_run(folder, "add", "-A")
+    git_run(folder, "commit", "-qm", "x", "--no-verify")
+    git_run(folder, "worktree", "add", "-q", str(tmp_path / "tree"))
+    assert bash(hook, "git commit -m x", tmp_path / "tree").returncode == 0
+
+
+def test_commit_is_free_elsewhere(hook, clone, tmp_path):
+    assert bash(hook, "git commit -m x", clone("no-lefthook")).returncode == 0
+    assert bash(hook, "git commit -m x", clone("theirs", owner="someone", lefthook=True)).returncode == 0
+    fixture = tmp_path / "fixture"
+    fixture.mkdir()
+    git_run(fixture, "init", "-q")
+    (fixture / "lefthook.yml").write_text("")
+    assert bash(hook, "git commit --no-verify -m x", fixture).returncode == 0
