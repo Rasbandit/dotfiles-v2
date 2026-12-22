@@ -329,6 +329,25 @@ def test_newer_commits_on_main_can_clear_an_older_red(github, newest, code):
     assert github("o/r", "7", "--timeout", "0.002") == code, github.out
 
 
+@pytest.mark.parametrize("newest, code", [
+    (checks(run("lint")), 1),  # docs only: `test` did not start, so its red run still stands
+    (checks(run("lint"), run("test")), 0),
+])
+def test_a_commit_that_ran_fewer_jobs_does_not_hide_a_red_main(github, newest, code):
+    github["commits?sha=main"] = [{"sha": OLD}, {"sha": MAIN}]
+    github[f"commits/{OLD}/check-runs"] = newest
+    github[f"commits/{MAIN}/check-runs"] = checks(run("lint"), run("test", "failure"))
+    assert github("o/r", "7") == code, github.out
+    assert code == 0 or "main is red: test at cccccccc" in github.out
+
+
+def test_a_job_main_never_runs_does_not_block(github):
+    github.rules["repos"]["o/r"]["jobs"].append({"name": "commits", "when": "^web/"})
+    github["commits?sha=main"] = [{"sha": OLD}, {"sha": MAIN}]
+    github[f"commits/{OLD}/check-runs"] = checks(run("test"))
+    assert github("o/r", "7") == 0, github.out
+
+
 def test_a_push_while_waiting_stops_the_merge(github):
     moved = {**github.pull, "head": {"sha": OLD, "ref": "feat/x"}}
     github["pulls/7"] = {"then": [github.pull, moved]}

@@ -198,24 +198,32 @@ def still_running(repo, number, head):
     return bool(waiting) and not red
 
 
-def main_state(repo, base):
+GREEN = {}  # green commits behind a finished one: not asked for again while waiting
+
+
+def main_state(repo, base, rules):
     """(red, waiting, note): how the base branch stands.
 
-    The newest commit whose runs all finished decides. A newer commit still running can clear a
-    red job of an older one, so a red job that is running again is waited for.
+    Reads back to the newest commit whose runs all finished, and on until each job in the repo's rules was
+    seen: a commit that starts fewer jobs (docs only) says nothing about the others. A newer commit still
+    running can clear a red job of an older one, so a red job that is running again is waited for.
     """
-    red_now, newer = [], {}
+    red_now, newer, finished = [], {}, False
+    unseen = {job["name"] for job in rules["repos"].get(repo, {}).get("jobs", [])}
     for commit in api(f"repos/{repo}/commits?sha={base}&per_page=10"):
-        jobs = jobs_at(repo, commit["sha"])
+        jobs = GREEN.get(commit["sha"]) or jobs_at(repo, commit["sha"])
         red, waiting = split_jobs(jobs)
+        if finished and jobs and not red and not waiting:
+            GREEN[commit["sha"]] = jobs
         red_now += [(name, f"{name} at {commit['sha'][:8]}") for name in red if newer.get(name) in (None, "waiting")]
-        if jobs and not waiting:
-            break
         for name in jobs:
             newer.setdefault(name, "waiting" if name in waiting else "done")
-    else:
-        if not red_now:
-            return [], [], f"{base} has no finished checks in its last 10 commits"
+        finished = finished or bool(jobs and not waiting)
+        unseen -= jobs.keys() - set(waiting)
+        if finished and not unseen:
+            break
+    if not finished and not red_now:
+        return [], [], f"{base} has no finished checks in its last 10 commits"
     running = [f"{base}: {text}, running again" for name, text in red_now if newer.get(name) == "waiting"]
     return [text for name, text in red_now if newer.get(name) != "waiting"], running, None
 
@@ -440,7 +448,7 @@ def judge(repo, number, rules, main_red_ok=None):
     if len(files) >= 3000:
         problems.append("GitHub lists only the first 3000 files, so the guards cannot be checked")
     if base == pull["base"]["repo"]["default_branch"]:
-        red, running, note = main_state(repo, base)
+        red, running, note = main_state(repo, base, rules)
         if note:
             notes.append(note)
         if main_red_ok:
@@ -573,7 +581,7 @@ def audit(repo, rules, limit):
     if value := skip_variable(repo):
         violations += 1
         print(f"  VIOLATION: {SKIP_VARIABLE} is set: {value}")
-    red, running, _ = main_state(repo, base)
+    red, running, _ = main_state(repo, base, rules)
     show(f"note: {base} is red now", red + running)
     print(f"{repo}: {len(merged)} merges checked, {violations} violations")
     return 1 if violations else 0
