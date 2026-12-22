@@ -27,11 +27,11 @@
       ]
     },
     "Rasbandit/rust-starter": {
-      "note": "Add { \"name\": \"reusable / guards\" } to jobs, with a since date, once that job is on main; it is only in pull request 14 now.",
       "jobs": [
         { "name": "gates", "since": "2026-12-19T21:50:00Z" },
         { "name": "reusable / check", "since": "2026-12-19T21:50:00Z" },
-        { "name": "reusable / test", "since": "2026-12-22T02:37:00Z" }
+        { "name": "reusable / test", "since": "2026-12-22T02:37:00Z" },
+        { "name": "reusable / guards", "since": "2026-12-22T05:36:36Z" }
       ]
     },
     "Rasbandit/react-starter": {
