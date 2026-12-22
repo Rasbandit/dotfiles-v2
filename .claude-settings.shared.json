@@ -9,28 +9,20 @@
   },
   "permissions": {
     "allow": [
-      "Git",
-      "Dotnet",
-      "Npm",
-      "Npx",
-      "Node",
-      "Pnpm",
-      "Yarn",
-      "Cargo",
-      "Python",
-      "Pip",
-      "Pipx",
-      "Bash",
-      "Sh",
-      "Powershell",
-      "Pwsh"
+      "Bash"
     ],
     "deny": [
       "Artifact",
       "Artifact(*)",
       "WebSearch",
       "WebFetch",
-      "Agent(web-fetch)"
+      "Agent(web-fetch)",
+      "Read(~/.ssh/id_*)",
+      "Read(~/.aws/**)",
+      "Read(~/.config/gh/hosts.yml)",
+      "Read(//**/.env)",
+      "Read(//**/.env.local)",
+      "Read(//**/.env.production)"
     ],
     "defaultMode": "auto",
     "allowMCPServers": [
@@ -108,16 +100,6 @@
     ],
     "PostToolUse": [
       {
-        "matcher": "Bash",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "CMD=$(cat | jq -r '.tool_input.command // \"\"'); if echo \"$CMD\" | grep -qE '\\bgit\\s+commit\\b'; then echo 'WORK LOG: You just made a git commit. You MUST invoke /work-log with a description of what was committed BEFORE doing anything else.'; fi",
-            "statusMessage": "Checking for git commit..."
-          }
-        ]
-      },
-      {
         "hooks": [
           {
             "type": "command",
@@ -142,15 +124,6 @@
         "hooks": [
           {
             "type": "command",
-            "command": "LAST_LOG=/tmp/claude-worklog-last; NOW=$(date +%s); if [ -f \"$LAST_LOG\" ]; then LAST=$(cat \"$LAST_LOG\"); DIFF=$((NOW - LAST)); if [ \"$DIFF\" -ge 300 ]; then echo \"$NOW\" > \"$LAST_LOG\"; echo 'WORK LOG SELF-CHECK: 5+ minutes since last log entry. If any meaningful work was done (file edits, debugging, research, decisions, planning), invoke /work-log NOW before continuing.'; fi; else echo \"$NOW\" > \"$LAST_LOG\"; fi",
-            "statusMessage": "Work log check"
-          }
-        ]
-      },
-      {
-        "hooks": [
-          {
-            "type": "command",
             "command": "~/.claude/hooks/tmux-claude-state.sh done",
             "async": true
           }
@@ -167,40 +140,7 @@
         ]
       }
     ],
-    "PreCompact": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "echo 'WORK LOG FLUSH: Context is about to be compacted. If there is ANY unlogged work in this session, invoke /work-log NOW before context is lost. This is your last chance to log work from this context window.'",
-            "statusMessage": "Pre-compact work log flush"
-          }
-        ]
-      }
-    ],
-    "SubagentStart": [
-      {
-        "matcher": "Explore",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "echo 'NO DISCOVERY TWICE: Before this Explore agent proceeds, CHECK for existing context docs that already cover this topic. Check docs/context/, docs/*.md, CLAUDE.md references, and search Engram. If the information is already documented, ABORT the exploration and use the existing doc. Only proceed if no existing doc covers this.'",
-            "statusMessage": "Checking for existing context docs..."
-          }
-        ]
-      }
-    ],
     "SubagentStop": [
-      {
-        "matcher": "Explore",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "echo 'NO DISCOVERY TWICE: This Explore agent just finished. If it discovered non-obvious information (entity IDs, auth paths, API quirks, gotchas, connection details), you MUST create or update a context doc NOW. In a repo: use /context-doc. Outside a repo: use /engram-save. Do NOT proceed to the next task until this is done.'",
-            "statusMessage": "Context doc check for Explore findings..."
-          }
-        ]
-      },
       {
         "hooks": [
           {
