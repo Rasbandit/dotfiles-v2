@@ -261,6 +261,14 @@ def test_reads_a_marked_up_verdict(github, first_line):
     assert github() == 0
 
 
+@pytest.mark.parametrize("body", [
+    f"ADVERSARIAL REVIEW - REQUEST_CHANGES @ {HEAD}", f"## ADVERSARIAL REVIEW\n\nREQUEST_CHANGES @ {HEAD}", f"Adversarial review: request changes @ {HEAD}",
+])
+def test_a_later_refusal_in_another_format_still_counts(github, body):
+    github["issues/7/comments"] = [review(), {**review(id=2, at="2026-01-02T00:00:00Z"), "body": body}]
+    github.refuses("cannot be read")
+
+
 def test_release_please_needs_no_review(github):
     github["issues/7/comments"] = []
     github.pull["head"]["ref"] = "release-please--branches--main"

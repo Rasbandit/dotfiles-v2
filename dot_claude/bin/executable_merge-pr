@@ -224,7 +224,7 @@ def main_state(repo, base):
 
 # Quoted (`>`) or fenced text is not a verdict. One that cannot be read is no approval, and hides older ones.
 START = r"^(?!\s*```)[^\w>]*ADVERSARIAL REVIEW\b"
-REVIEW = re.compile(START + r"[^\n:]{0,40}:")
+REVIEW = re.compile(START + r"[^\n:]{0,40}:|(?i:" + START + r")(?is:.*\brequest[_ ]changes\b)")
 VERDICT = re.compile(START + r":\W*(APPROVE|REQUEST_CHANGES)\W*@\W*([0-9a-fA-F]+)")
 
 
