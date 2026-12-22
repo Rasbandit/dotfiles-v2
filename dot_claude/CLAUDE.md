@@ -43,7 +43,7 @@ Then report confidence plainly: what is proven, what is not.
 You orchestrate; keep your context for decisions and talking to me.
 - Delegate: noisy reads (many files, long logs, CI digging), independent parallel work, and reviews (by a different agent than the author).
 - Do inline: quick lookups, one-line edits, small changes. Subagents cost 4-15x tokens, so don't spawn for tasks under a minute.
-- `web` and `reviewer` agents set their own model; pass none. For other spawns set `model`: `sonnet` by default, `haiku` for mechanical work, `opus` for security/data-path review, root-cause, design, or a Sonnet retry.
+- `web` and `reviewer` agents default to Sonnet; pass `model: opus` to `reviewer` for crypto, auth, sync or data-path changes, otherwise pass none. For other spawns set `model`: `sonnet` by default, `haiku` for mechanical work, `opus` for security/data-path review, root-cause, design, or a Sonnet retry.
 - **Subagents never wait.** After the push they report and end; the parent watches CI, slots and deploys with one background command. No `sleep N; gh run view` loops.
 - Follow-up for a subagent idle over an hour: spawn a fresh one with a short brief. Waking the old one re-bills its whole context (about 200k tokens).
 - Run in the background; don't sit blocked. Verify the PR/CI/log yourself before telling me it's done.
