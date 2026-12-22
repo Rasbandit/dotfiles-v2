@@ -1,6 +1,9 @@
+import fcntl
 import json
+import time
 
 import pytest
+from conftest import git_run
 
 LINT = """#!/usr/bin/env bash
 cat > "$LINT_LOG.json"; echo ran >> "$LINT_LOG"
@@ -105,3 +108,61 @@ def test_a_removed_worktree_is_ignored(agent, tmp_path):
     agent.edit(app / "a.rs")
     app.rename(tmp_path / "gone")
     assert agent.stop().returncode == 0
+
+
+def test_nothing_to_lint_does_not_wait_for_another_agents_lint(agent, tmp_path):
+    app, done_app = agent.repo(), agent.repo("done")
+    agent.edit(app / "a.rs", agent_id=None)
+    agent.edit(done_app / "a.rs")
+    assert agent.stop().returncode == 0
+    with open(tmp_path / "cache/claude-edited/lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        start = time.monotonic()
+        assert agent.stop("Stop", agent_id=None, CLAUDE_PROJECT_DIR=str(app)).returncode == 0  # its own hook lints that one
+        assert agent.stop().returncode == 0  # passed already
+        assert time.monotonic() - start < 3
+
+
+def test_the_wait_for_another_agents_lint_ends(agent, tmp_path):
+    app = agent.repo()
+    agent.edit(app / "a.rs")
+    with open(tmp_path / "cache/claude-edited/lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        done = agent.stop(LINT_EDITED_TIMEOUT="1")
+    assert done.returncode == 0 and "CI decides" in json.loads(done.stdout)["systemMessage"]
+
+
+def test_a_stopped_lint_leaves_nothing_running(agent, tmp_path):
+    app = agent.repo()
+    (app / ".claude/hooks/lint-changed.sh").write_text(f"(sleep 2; touch {tmp_path}/survivor)\n")
+    agent.edit(app / "a.rs")
+    assert "CI decides" in agent.stop(LINT_EDITED_TIMEOUT="0.5").stdout
+    time.sleep(2.5)
+    assert not (tmp_path / "survivor").exists()
+
+
+def test_a_helper_left_behind_by_the_linter_does_not_hold_the_agent(agent):
+    app = agent.repo()
+    (app / ".claude/hooks/lint-changed.sh").write_text("sleep 8 &\nexit 0\n")
+    agent.edit(app / "a.rs")
+    start = time.monotonic()
+    assert agent.stop().returncode == 0
+    assert time.monotonic() - start < 5
+
+
+def test_two_linters_in_trouble_give_one_message(agent):
+    for name in ("one", "two"):
+        app = agent.repo(name)
+        (app / "crash").write_text("")
+        agent.edit(app / "a.rs")
+    message = json.loads(agent.stop().stdout)["systemMessage"]
+    assert "one" in message and "two" in message
+
+
+def test_a_changed_file_that_is_not_utf8_is_linted(agent):
+    app = agent.repo()
+    git_run(app, "add", "-A")
+    git_run(app, "commit", "-qm", "x")
+    (app / "a.rs").write_bytes(b"bad caf\xe9\n")
+    agent.edit(app / "a.rs")
+    assert agent.stop().returncode == 2
