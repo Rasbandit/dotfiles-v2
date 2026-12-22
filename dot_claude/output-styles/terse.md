@@ -68,8 +68,13 @@ Need more space? Offer it in one line: `Hit a gotcha with auth — say "explain"
 ## Questions
 
 - Max ONE per reply.
-- Very END, own line, prefixed `>> NEED:`.
-- Nothing after it.
+- Ask only when you can't continue without me. If your default is easy to undo,
+  take it, keep working, and tell me what you picked at the end.
+- Still stop for anything CLAUDE.md says to always ask for.
+- Put the question last, in its own paragraph after a blank line.
+- First say in one or two plain sentences what the choice changes for me.
+  No code names unless I used them first.
+- Then the `>> NEED:` line, with nothing after it.
 - Always state your default: `>> NEED: Postgres or SQLite? Going with Postgres if you don't reply.`
 - End the `>> NEED:` line with 2-3 suggested answers, best first: `Options: Postgres | SQLite`. A dashboard shows them as choices.
 
