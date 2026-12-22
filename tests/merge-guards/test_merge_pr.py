@@ -348,6 +348,29 @@ def test_a_job_main_never_runs_does_not_block(github):
     assert github("o/r", "7") == 0, github.out
 
 
+@pytest.mark.parametrize("newest, code", [
+    (checks(run("rust", "skipped")), 0),  # skipped as a whole: the PR tested this content
+    (checks(run("rust")), 1),  # a plain job of that name says nothing about them
+    (checks(run("rustfmt", "skipped")), 1),
+])
+def test_a_skipped_reusable_workflow_clears_an_older_red_of_its_jobs(github, newest, code):
+    github.rules["repos"]["o/r"]["jobs"] = [{"name": "rust / test", "when": "^never$"}]
+    github["commits?sha=main"] = [{"sha": OLD}, {"sha": MAIN}]
+    github[f"commits/{OLD}/check-runs"] = newest
+    github[f"commits/{MAIN}/check-runs"] = checks(run("rust / test", "failure"))
+    assert github("o/r", "7") == code, github.out
+    if code == 0:  # and the older commit was not even asked for
+        assert MAIN not in (github.home / "calls").read_text()
+
+
+def test_the_last_look_asks_again_about_older_commits_of_main(github):
+    github["commits?sha=main"] = [{"sha": OLD}, {"sha": MAIN}]
+    github[f"commits/{OLD}/check-runs"] = checks(run("lint"))
+    # `test` needs `lint`: it has no check run yet at the first look, and is red at the last
+    github[f"commits/{MAIN}/check-runs"] = {"then": [checks(run("lint")), checks(run("lint"), run("test", "failure"))]}
+    github.refuses("main is red: test at cccccccc")
+
+
 def test_a_push_while_waiting_stops_the_merge(github):
     moved = {**github.pull, "head": {"sha": OLD, "ref": "feat/x"}}
     github["pulls/7"] = {"then": [github.pull, moved]}

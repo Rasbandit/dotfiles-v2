@@ -210,16 +210,22 @@ def main_state(repo, base, rules):
     """
     red_now, newer, finished = [], {}, False
     unseen = {job["name"] for job in rules["repos"].get(repo, {}).get("jobs", [])}
+
+    def later(name):
+        """What newer commits say of a job. A reusable workflow skipped as a whole has one check run, named
+        after its caller (`rust`), and none for its jobs (`rust / test`)."""
+        return newer.get(name) or ("done" if newer.get(name.split(" / ")[0]) == "skipped" else None)
+
     for commit in api(f"repos/{repo}/commits?sha={base}&per_page=10"):
         jobs = GREEN.get(commit["sha"]) or jobs_at(repo, commit["sha"])
         red, waiting = split_jobs(jobs)
         if finished and jobs and not red and not waiting:
             GREEN[commit["sha"]] = jobs
-        red_now += [(name, f"{name} at {commit['sha'][:8]}") for name in red if newer.get(name) in (None, "waiting")]
-        for name in jobs:
-            newer.setdefault(name, "waiting" if name in waiting else "done")
+        red_now += [(name, f"{name} at {commit['sha'][:8]}") for name in red if later(name) in (None, "waiting")]
+        for name, job in jobs.items():
+            newer[name] = later(name) or ("waiting" if name in waiting else "skipped" if job["conclusion"] == "skipped" else "done")
         finished = finished or bool(jobs and not waiting)
-        unseen -= jobs.keys() - set(waiting)
+        unseen = {name for name in unseen - (jobs.keys() - set(waiting)) if later(name) != "done"}
         if finished and not unseen:
             break
     if not finished and not red_now:
@@ -513,6 +519,7 @@ def merge(repo, number, rules, args):
         return 1 if problems or waiting else 0
     seen = pull["head"]["sha"]
     with merge_lock(repo):
+        GREEN.clear()  # a job that `needs` another may have started since, or run again
         pull, problems, waiting, notes = judge(repo, number, rules, args.main_red_ok)
         head = pull["head"]["sha"]
         if head != seen:
