@@ -9,6 +9,9 @@ file, a gh alias, `ssh`, `find -exec` or text piped into a shell is not seen; `m
 
 It runs before every command of every agent, so its own trouble (odd input, a crash, a slow git) lets the
 command through unless the text names a merge. `-Es` keeps a project's Python settings out.
+
+Switch this and lint-edited.py off, for running sessions too (take the same entries out of the shared settings to keep it off):
+  f=~/.claude/settings.json; jq '.hooks[] |= map(select(any(.hooks[]; .command | test("guard-git|lint-edited")) | not))' $f >$f.new && cat $f.new >$f; rm $f.new
 """
 import json
 import os
