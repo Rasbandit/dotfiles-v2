@@ -1,0 +1,622 @@
+#!/usr/bin/python3 -Es
+"""The one way to merge a pull request: wait for CI, prove it is safe, merge the exact commit.
+
+  merge-pr OWNER/REPO N [--method squash|rebase|merge] [--main-red-ok "why"] [--timeout MIN]
+  merge-pr --check OWNER/REPO N     say what would stop the merge; change nothing, do not wait
+  merge-pr --audit OWNER/REPO [--limit 20]   repeat the checks on recent merges
+
+Exit: 0 merged or clean, 1 refused or violations found, 2 usage or GitHub error, 3 timed out.
+Rules per repo: ../merge-rules.json. REST only, since the GraphQL allowance runs out.
+"""
+import argparse
+import base64
+import fcntl
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from collections import Counter
+from contextlib import contextmanager
+from pathlib import Path
+
+RULES = Path(os.environ.get("MERGE_RULES") or Path(__file__).resolve().parent.parent / "merge-rules.json")
+PASSED = {"success", "skipped", "neutral"}
+TRUSTED = {"OWNER", "MEMBER", "COLLABORATOR"}
+SKIP_VARIABLE = "RUST_STARTER_SKIP_GATES"
+MIN_REASON = 10  # characters: enough to rule out "ok" and "n/a"
+
+
+class ApiError(Exception):
+    def __init__(self, path, text):
+        self.status = int(m[1]) if (m := re.search(r"HTTP (\d{3})", text)) else 0
+        super().__init__(f"{path}: {text.strip()[:300]}")
+
+
+# --- GitHub (REST through gh) ---------------------------------------------------------------
+
+
+def api(path, method="GET", **fields):
+    command = ["gh", "api", "--method", method, path]
+    for key, value in fields.items():
+        command += ["-f", f"{key}={value}"]
+    tries = 3 if method == "GET" else 1  # a write is never repeated blindly
+    for attempt in range(tries):
+        try:
+            done = subprocess.run(command, capture_output=True, text=True, timeout=float(os.environ.get("MERGE_PR_API_TIMEOUT", "60")))
+        except subprocess.TimeoutExpired:  # it may hold the merge lock, so it must not wait for ever
+            error = ApiError(path, "GitHub did not answer in time")
+        else:
+            if done.returncode == 0:
+                return json.loads(done.stdout) if done.stdout.strip() else {}
+            error = ApiError(path, done.stderr + done.stdout)
+        if attempt + 1 == tries or 400 <= error.status < 500:
+            raise error
+        time.sleep(poll_seconds())
+    raise AssertionError("unreachable")
+
+
+def pages(path, key=None):
+    items, page = [], 1
+    while True:
+        got = api(f"{path}{'&' if '?' in path else '?'}per_page=100&page={page}")
+        batch = got[key] if key else got
+        items += batch
+        if len(batch) < 100:
+            return items
+        page += 1
+
+
+def poll_seconds():
+    return float(os.environ.get("MERGE_PR_POLL", "30"))
+
+
+# --- CI -------------------------------------------------------------------------------------
+
+
+def workflow_runs(repo, sha):
+    return pages(f"repos/{repo}/actions/runs?head_sha={sha}", "workflow_runs")
+
+
+def suite(run):
+    return (run.get("check_suite") or {}).get("id")
+
+
+def severity(run):
+    if run["status"] != "completed":
+        return 2
+    return 3 if run["conclusion"] not in PASSED else int(run["conclusion"] != "skipped")
+
+
+def jobs_at(repo, sha, workflows=None):
+    """The run that counts for each job name: the newest that was not skipped.
+
+    A label event starts a second set of runs in which jobs skip; they must not hide a red one.
+    Two workflows may each have a job of one name: then the worst of the two counts.
+    """
+    runs = [r for r in pages(f"repos/{repo}/commits/{sha}/check-runs", "check_runs") if r["name"] != "Dependabot"]  # that is version bumps
+    if workflows is None:
+        shared = len({(r["name"], suite(r)) for r in runs}) > len({r["name"] for r in runs})
+        workflows = workflow_runs(repo, sha) if shared else []
+    paths = {w["check_suite_id"]: w["path"] for w in workflows}
+    newest = {}
+    for run in runs:
+        key = (run["name"], paths.get(suite(run)))
+        if key not in newest or (run["conclusion"] != "skipped", run["id"]) > (newest[key]["conclusion"] != "skipped", newest[key]["id"]):
+            newest[key] = run
+    chosen = {}
+    for (name, _), run in newest.items():
+        if name not in chosen or severity(run) > severity(chosen[name]):
+            chosen[name] = run
+    return chosen
+
+
+def workflow_state(workflows):
+    """(red, waiting) for whole workflows. A job that `needs` another has no check run until that one ends,
+    and a workflow that cannot start never has one."""
+    newest = {}
+    for run in sorted(workflows, key=lambda w: w["id"]):
+        if run["event"] in ("pull_request", "pull_request_target", "push"):
+            newest[run["path"]] = run
+    red = [f"{path} ({w['conclusion']})" for path, w in newest.items() if w["status"] == "completed" and w["conclusion"] not in PASSED]
+    return red, [path for path, w in newest.items() if w["status"] != "completed"]
+
+
+def split_jobs(jobs):
+    red = sorted(n for n, r in jobs.items() if r["status"] == "completed" and r["conclusion"] not in PASSED)
+    waiting = sorted(n for n, r in jobs.items() if r["status"] != "completed")
+    return red, waiting
+
+
+def expected_jobs(rules, repo, files, merged_at=None):
+    names = []
+    for job in rules["repos"].get(repo, {}).get("jobs", []):
+        if merged_at and merged_at < job.get("since", ""):
+            continue
+        if "when" in job and not any(re.search(job["when"], f) for f in files):
+            continue
+        if "unless_only" in job and all(re.search(job["unless_only"], f) for f in files):
+            continue
+        names.append(job["name"])
+    return names
+
+
+def runs_on_pull_requests(repo, base):
+    """Does the base branch have a workflow for pull requests? Read there, so a PR cannot remove it."""
+    try:
+        listing = api(f"repos/{repo}/contents/.github/workflows?ref={base}")
+    except ApiError as error:
+        if error.status == 404:
+            return False
+        raise
+    for entry in listing:
+        if entry["name"].endswith((".yml", ".yaml")):
+            text = base64.b64decode(api(f"repos/{repo}/contents/{entry['path']}?ref={base}")["content"]).decode()
+            if re.search(r"^\s*(-\s*)?pull_request\b|^on:.*\bpull_request\b", text, re.M):
+                return True
+    return False
+
+
+def ci_state(repo, sha, files, rules, base):
+    """(problems, waiting, notes) for the checks of one commit."""
+    workflows = workflow_runs(repo, sha)
+    jobs = jobs_at(repo, sha, workflows)
+    red, waiting = split_jobs(jobs)
+    problems = [f"check is red: {name} ({jobs[name]['conclusion']})" for name in red]
+    red_workflows, running = workflow_state(workflows)
+    problems += [] if red else [f"workflow is red: {text}" for text in red_workflows]  # a red job says it better
+    waiting += [] if waiting else running
+    notes = []
+    status = api(f"repos/{repo}/commits/{sha}/status")
+    if status.get("total_count"):
+        if status["state"] in ("failure", "error"):
+            problems.append(f"commit status is {status['state']}")
+        elif status["state"] == "pending":
+            waiting.append("commit status")
+    expected = expected_jobs(rules, repo, files)
+    for name in expected:
+        if name not in jobs:
+            waiting.append(f"{name} (has not started)")
+        elif jobs[name]["conclusion"] == "skipped":
+            problems.append(f"expected check was skipped: {name}")
+    if not jobs and not expected:
+        if all(re.search(rules["prose"], f) for f in files):
+            notes.append("no checks ran: only prose changed")
+        elif runs_on_pull_requests(repo, base):
+            waiting.append("any check at all (this repo has CI for pull requests)")
+        else:
+            notes.append("no checks ran: this repo has no CI for pull requests")
+    return problems, waiting, notes
+
+
+def still_running(repo, number, head):
+    """The cheap look between two full ones: same head, and a job runs while none is red."""
+    if api(f"repos/{repo}/pulls/{number}")["head"]["sha"] != head:
+        return False
+    red, waiting = split_jobs(jobs_at(repo, head, []))
+    return bool(waiting) and not red
+
+
+GREEN = {}  # green commits behind a finished one: not asked for again while waiting
+
+
+def main_state(repo, base, rules):
+    """(red, waiting, note): how the base branch stands.
+
+    Reads back to the newest commit whose runs all finished, and on until each job in the repo's rules was
+    seen: a commit that starts fewer jobs (docs only) says nothing about the others. A newer commit still
+    running can clear a red job of an older one, so a red job that is running again is waited for.
+    """
+    red_now, newer, finished = [], {}, False
+    unseen = {job["name"] for job in rules["repos"].get(repo, {}).get("jobs", [])}
+
+    def later(name):
+        """What newer commits say of a job. A reusable workflow skipped as a whole has one check run, named
+        after its caller (`rust`), and none for its jobs (`rust / test`)."""
+        return newer.get(name) or ("done" if newer.get(name.split(" / ")[0]) == "skipped" else None)
+
+    for commit in api(f"repos/{repo}/commits?sha={base}&per_page=10"):
+        jobs = GREEN.get(commit["sha"]) or jobs_at(repo, commit["sha"])
+        red, waiting = split_jobs(jobs)
+        if finished and jobs and not red and not waiting:
+            GREEN[commit["sha"]] = jobs
+        red_now += [(name, f"{name} at {commit['sha'][:8]}") for name in red if later(name) in (None, "waiting")]
+        for name, job in jobs.items():
+            newer[name] = later(name) or ("waiting" if name in waiting else "skipped" if job["conclusion"] == "skipped" else "done")
+        finished = finished or bool(jobs and not waiting)
+        unseen = {name for name in unseen - (jobs.keys() - set(waiting)) if later(name) != "done"}
+        if finished and not unseen:
+            break
+    if not finished and not red_now:
+        return [], [], f"{base} has no finished checks in its last 10 commits"
+    running = [f"{base}: {text}, running again" for name, text in red_now if newer.get(name) == "waiting"]
+    return [text for name, text in red_now if newer.get(name) != "waiting"], running, None
+
+
+# --- Review ---------------------------------------------------------------------------------
+
+# Quoted (`>`) or fenced text is not a verdict. One that cannot be read is no approval, and hides older ones.
+START = r"^(?!\s*```)[^\w>]*ADVERSARIAL REVIEW\b"
+REVIEW = re.compile(START + r"[^\n:]{0,40}:|(?i:" + START + r")(?is:.*\brequest[_ ]changes\b)")
+VERDICT = re.compile(START + r":\W*(APPROVE|REQUEST_CHANGES)\W*@\W*([0-9a-fA-F]+)")
+
+
+def latest_verdict(comments, before=None):
+    found = None
+    for comment in sorted(comments, key=lambda c: (c["created_at"], c["id"])):
+        if comment.get("author_association") not in TRUSTED or (before and comment["created_at"] > before):
+            continue
+        if match := VERDICT.match(comment["body"]):
+            found = (match[1], match[2].lower(), comment["body"])
+        elif REVIEW.match(comment["body"]):
+            found = (None, "", comment["body"])
+    return found
+
+
+def is_release_pr(pull):
+    return pull["user"]["type"] == "Bot" and pull["head"]["ref"].startswith("release-please--")
+
+
+def review_problem(pull, verdict):
+    head = pull["head"]["sha"]
+    if is_release_pr(pull):
+        return None
+    if not verdict:
+        return "no ADVERSARIAL REVIEW comment"
+    word, sha, _ = verdict
+    if not word:
+        return "latest review cannot be read: its first line must be 'ADVERSARIAL REVIEW: APPROVE @ <sha>', or REQUEST_CHANGES"
+    if sha != head:
+        short = " (write all 40 characters)" if len(sha) < 40 and head.startswith(sha) else ""
+        return f"latest review names {sha}, the head is {head}{short}"
+    return None if word == "APPROVE" else f"latest review says {word}"
+
+
+# --- Softened guards ------------------------------------------------------------------------
+
+RUST_LINTS = re.compile(r"(^|/)(lints\.toml|Cargo\.toml)$")
+LINT_LINE = re.compile(r"^([\w.:-]+)\s*=\s*(?:\{.*level\s*=\s*)?\"(allow|warn|deny|forbid)\"")
+LEVEL = {"allow": 0, "warn": 1, "deny": 2, "forbid": 3}
+DEBT = re.compile(r"(^|/)(oxlint-debt\.json|debt\.json|\.knip-suppressions\.json|\.prettierignore|\.gitleaksignore)$")
+CI_FILES = re.compile(r"(^|/)(\.github/(workflows|actions)/.*|justfile|project\.just|\.config/.*|lefthook\.yml|\.claude/hooks/.*)$")
+SETTINGS = re.compile(r"(^|/)\.claude/settings\.json(\.jinja)?$")
+GUARDS = re.compile("|".join(p.pattern for p in (DEBT, CI_FILES, SETTINGS)) + r"|(^|/)(lints|clippy|deny)\.toml$|(^|/)scripts/.*\.sh$")
+SOURCE = [
+    (re.compile(r"\.rs$"), re.compile(r"^#!?\[\s*(cfg_attr\(.*,\s*)?(allow\(|ignore\b)"), "turns a lint or test off"),
+    (re.compile(r"\.[cm]?[jt]sx?$"), re.compile(r"\b(it|test|describe)(\.\w+)*\.(skip|only|fixme|todo)\b|\bx(it|describe)\("), "skips tests"),
+    (re.compile(r"\.([cm]?[jt]sx?|css|astro)$"), re.compile(r"(eslint|oxlint|biome|stylelint)-(disable|ignore)|@ts-(ignore|nocheck|expect-error)"), "suppresses a rule"),
+    (re.compile(r"\.py$"), re.compile(r"#\s*(noqa|type:\s*ignore)|pytest\.mark\.(skip|xfail)"), "suppresses a rule or test"),
+]
+CI_SOFT = re.compile(r"continue-on-error:\s*(true|\$)|skip-gates:|SKIP_GATES[=:]|docs-only:|--no-verify|LEFTHOOK=0|^if:\s*(false|\$\{\{\s*false)")
+# Scripts use `|| true` for greps that may find nothing; in a workflow or git hook it hides a red gate.
+HIDES_RED = re.compile(r"\|\|\s*(true|:)\s*$")
+STEPS = re.compile(r"(^|/)(\.github/workflows/.*|lefthook\.yml)$")
+# file, key, the direction that loosens it
+LIMITS = [
+    (re.compile(r"(^|/)clippy\.toml$"), re.compile(r"^([\w-]+)\s*=\s*(\d+(?:\.\d+)?)"), +1),
+    (re.compile(r"(^|/)\.?jscpd\.json$"), re.compile(r"\"(minTokens|minLines|threshold)\":\s*(\d+(?:\.\d+)?)"), +1),
+    (re.compile(r"(^|/)\.size-limit\.json$"), re.compile(r"\"(limit)\":\s*\"?(\d+(?:\.\d+)?)"), +1),
+    (re.compile(r"lighthouserc\.json$"), re.compile(r"\"(maxNumericValue)\":\s*(\d+(?:\.\d+)?)"), +1),
+    (re.compile(r"lighthouserc\.json$"), re.compile(r"\"(minScore)\":\s*(\d+(?:\.\d+)?)"), -1),
+    (CI_FILES, re.compile(r"\b(coverage-floor|floor)\s*[:=]\s*\"?(\d+(?:\.\d+)?)"), -1),
+]
+PIN = re.compile(r"uses:\s*([\w.-]+/[\w.-]+-starter)/\.github/workflows/[\w.-]+@(\S+)")
+
+
+def changed_lines(patch, sign):
+    return [line[1:].strip() for line in patch.split("\n") if line.startswith(sign)]
+
+
+def pin_is_on_main(starter, ref):
+    if not re.fullmatch(r"[0-9a-f]{40}", ref):
+        return False
+    try:
+        return api(f"repos/{starter}/compare/main...{ref}")["status"] in ("identical", "behind")
+    except ApiError as error:
+        if error.status == 404:
+            return False
+        raise
+
+
+def limit_changes(path, added, removed):
+    for files, key, loosens in LIMITS:
+        if not files.search(path):
+            continue
+        old = {m[1]: float(m[2]) for line in removed if (m := key.search(line))}
+        new = {m[1]: float(m[2]) for line in added if (m := key.search(line))}
+        for name, value in new.items():
+            if name in old and (value - old[name]) * loosens > 0:
+                yield f"loosens {name} from {old[name]:g} to {value:g}"
+        for name in old.keys() - new.keys():
+            yield f"removes the limit {name}"
+
+
+def lint_changes(added, removed):
+    old = {m[1]: m[2] for line in removed if (m := LINT_LINE.match(line))}
+    new = {m[1]: m[2] for line in added if (m := LINT_LINE.match(line))}
+    for name, level in new.items():
+        if name in old and LEVEL[level] < LEVEL[old[name]] or name not in old and level == "allow":
+            yield f"sets {name} to {level}"
+    for name in old.keys() - new.keys():
+        if LEVEL[old[name]] >= LEVEL["deny"]:
+            yield f"removes {name} = {old[name]}"
+
+
+def softened(files, pin_ok=pin_is_on_main):
+    """[(file, what)] for each change that makes a check weaker. A line that only moved is not one."""
+    moved = Counter(line.rstrip(",") for f in files for line in changed_lines(f.get("patch") or "", "-"))
+    found = []
+    for f in files:
+        path, patch = f["filename"], f.get("patch")
+        guard = bool(GUARDS.search(path))
+        if f["status"] == "removed":
+            if guard and not DEBT.search(path):  # a debt list that goes away is paid off
+                found.append((path, "is deleted"))
+            continue
+        if f["status"] == "renamed" and GUARDS.search(f.get("previous_filename", "")) and not guard:
+            found.append((path, f"was the guard file {f['previous_filename']}"))
+        if patch is None:
+            code = any(files_re.search(path) for files_re, _, _ in SOURCE)
+            if f.get("changes") and (guard or code):
+                found.append((path, "has a diff GitHub does not show (too large): read it by hand"))
+            continue
+        added, removed = changed_lines(patch, "+"), changed_lines(patch, "-")
+        fresh = []
+        for line in added:
+            if moved[line.rstrip(",")] > 0:
+                moved[line.rstrip(",")] -= 1
+            else:
+                fresh.append(line)
+        whats = []
+        for files_re, line_re, what in SOURCE:
+            if files_re.search(path):
+                whats += [f"{what}: {line[:90]}" for line in fresh if line_re.search(line)]
+        old_file = f["status"] != "added"  # a config that did not exist before cannot have got weaker
+        if old_file and RUST_LINTS.search(path):
+            whats += lint_changes(added, removed)
+        if old_file and re.search(r"(^|/)deny\.toml$", path):
+            whats += [f"accepts: {line[:90]}" for line in fresh if re.search(r"RUSTSEC-|=\s*\"(allow|warn)\"", line)]
+        if DEBT.search(path):
+            whats += [f"adds debt: {line[:90]}" for line in fresh if line and not re.fullmatch(r"[\[\]{}(),]*|#.*|.*[\[{]", line)]
+        if CI_FILES.search(path):
+            whats += [f"softens CI: {line[:90]}" for line in fresh if not line.startswith("#") and CI_SOFT.search(re.sub(r"^- ", "", line))]
+            if STEPS.search(path):
+                whats += [f"hides a failure: {line[:90]}" for line in fresh if not line.startswith("#") and HIDES_RED.search(line)]
+            for line in added:
+                if (pin := PIN.search(line)) and not pin_ok(pin[1], pin[2]):
+                    whats.append(f"pins {pin[1]} to {pin[2][:12]}, which is not on its main")
+        if SETTINGS.search(path):
+            kept = {line.rstrip(",") for line in added}
+            whats += [f"removes the rule {line[:90]}" for line in removed if re.match(r"\"(Bash|Edit|Read)\(", line) and line.rstrip(",") not in kept]
+        whats += limit_changes(path, added, removed)
+        found += [(path, what) for what in dict.fromkeys(whats)]
+    return found
+
+
+def weaker_files(files):
+    """{file: one line that says what got weaker}, so each file needs one explanation."""
+    by_file = {}
+    for path, what in softened(files):
+        by_file.setdefault(path, []).append(what)
+    return {path: "; ".join(whats[:3]) + (f"; and {len(whats) - 3} more" if len(whats) > 3 else "") for path, whats in by_file.items()}
+
+
+def explained(body):
+    """Files the review explains: `GUARD: <file>: <reason>`."""
+    lines = re.findall(r"^[\s>*-]*GUARD:\s*`?([^`:\s]+)`?\s*:\s*(.+)$", body or "", re.M)
+    return {path for path, reason in lines if len(reason.strip()) >= MIN_REASON}
+
+
+# --- One pull request -----------------------------------------------------------------------
+
+
+def skip_variable(repo):
+    try:
+        return api(f"repos/{repo}/actions/variables/{SKIP_VARIABLE}")["value"].strip()
+    except ApiError as error:
+        if error.status == 404:
+            return ""
+        raise
+
+
+def touched(files):
+    """Every path a pull request changes, the old name of a renamed file too."""
+    return [name for f in files for name in (f["filename"], f.get("previous_filename")) if name]
+
+
+def judge(repo, number, rules, main_red_ok=None):
+    """Everything that decides a merge, read fresh. Returns (pull, problems, waiting, notes)."""
+    pull = api(f"repos/{repo}/pulls/{number}")
+    if pull["merged"] or pull["state"] != "open":
+        return pull, [f"the pull request is {'merged' if pull['merged'] else pull['state']}"], [], []
+    head, base = pull["head"]["sha"], pull["base"]["ref"]
+    files = pages(f"repos/{repo}/pulls/{number}/files")
+    names = touched(files)
+    problems, waiting, notes = ci_state(repo, head, names, rules, base)
+    if pull["draft"]:
+        problems.append("it is a draft")
+    if pull["mergeable"] is False:
+        problems.append("it conflicts with its base")
+    elif pull["mergeable"] is None:
+        waiting.append("GitHub's conflict check")
+    if value := skip_variable(repo):
+        problems.append(f"the repository variable {SKIP_VARIABLE} turns gates off: {value}")
+    verdict = latest_verdict(pages(f"repos/{repo}/issues/{number}/comments"))
+    if problem := review_problem(pull, verdict):
+        problems.append(problem)
+    reasons = explained(verdict[2] if verdict else "")
+    for path, what in weaker_files(files).items():
+        if path in reasons:
+            notes.append(f"weaker guard, explained by the reviewer: {path} {what}")
+        else:
+            problems.append(f"weaker guard: {path} {what} (the review needs 'GUARD: {path}: <reason>')")
+    if len(files) >= 3000:
+        problems.append("GitHub lists only the first 3000 files, so the guards cannot be checked")
+    if base == pull["base"]["repo"]["default_branch"]:
+        red, running, note = main_state(repo, base, rules)
+        if note:
+            notes.append(note)
+        if main_red_ok:
+            red += running
+        else:
+            waiting += running
+        if red and main_red_ok:
+            notes.append(f"{base} is red ({', '.join(red)}), let through: {main_red_ok}")
+        elif red:
+            problems.append(f"{base} is red: {', '.join(red)} (if this fixes it: --main-red-ok \"why\")")
+    return pull, problems, waiting, notes
+
+
+def show(title, lines):
+    for line in lines:
+        print(f"{title}: {line}")
+
+
+@contextmanager
+def merge_lock(repo):
+    """One merge at a time per repo on this machine. Held for the last look and the merge, not for CI."""
+    folder = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "merge-pr"
+    folder.mkdir(parents=True, exist_ok=True)
+    with open(folder / (repo.replace("/", "__") + ".lock"), "w") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        yield
+
+
+def wait_for_checks(repo, number, rules, args):
+    deadline = time.monotonic() + args.timeout * 60
+    while True:
+        pull, problems, waiting, notes = judge(repo, number, rules, args.main_red_ok)
+        if problems or not waiting or args.check:
+            return pull, problems, waiting, notes
+        if time.monotonic() >= deadline:
+            show("still waiting for", waiting)
+            print(f"TIMED OUT after {args.timeout:g} minutes, not merged")
+            sys.exit(3)
+        time.sleep(poll_seconds())
+        while time.monotonic() < deadline and still_running(repo, number, pull["head"]["sha"]):
+            time.sleep(poll_seconds())
+
+
+def send_merge(repo, number, head, method):
+    try:
+        return api(f"repos/{repo}/pulls/{number}/merge", "PUT", sha=head, merge_method=method)
+    except ApiError as error:
+        if 400 <= error.status < 500:
+            raise
+        pull = api(f"repos/{repo}/pulls/{number}")  # no clear answer: it may have merged all the same
+        if not pull["merged"]:
+            raise
+        return {"merged": True, "sha": pull["merge_commit_sha"]}
+
+
+def merge(repo, number, rules, args):
+    pull, problems, waiting, notes = wait_for_checks(repo, number, rules, args)
+    if args.check or problems:
+        show("note", notes)
+        show("waiting for", waiting)
+        show("REFUSED" if not args.check else "would refuse", problems)
+        return 1 if problems or waiting else 0
+    seen = pull["head"]["sha"]
+    with merge_lock(repo):
+        GREEN.clear()  # a job that `needs` another may have started since, or run again
+        pull, problems, waiting, notes = judge(repo, number, rules, args.main_red_ok)
+        head = pull["head"]["sha"]
+        if head != seen:
+            problems.append(f"the head moved from {seen[:8]} to {head[:8]} while waiting")
+        show("note", notes)
+        if problems or waiting:
+            show("REFUSED", problems + [f"not finished: {w}" for w in waiting])
+            return 1
+        if any("let through" in note for note in notes):
+            api(f"repos/{repo}/issues/{number}/comments", "POST", body=f"MERGE OVERRIDE: main was red, merged anyway @ {head}\n\n{args.main_red_ok}")
+        done = send_merge(repo, number, head, args.method)
+    if not done.get("merged"):
+        print(f"REFUSED: GitHub did not merge: {done.get('message')}")
+        return 1
+    print(f"MERGED {repo}#{number} {pull['title']} @ {head} as {done['sha'][:8]}")
+    return 0
+
+
+# --- Audit ----------------------------------------------------------------------------------
+
+
+def audit_pull(repo, pull, rules):
+    """(violations, notes) for a merged pull request, judged by what was there when it merged."""
+    head, merged_at = pull["head"]["sha"], pull["merged_at"]
+    files = pages(f"repos/{repo}/pulls/{pull['number']}/files")
+    names = touched(files)
+    jobs = jobs_at(repo, head)
+    red, waiting = split_jobs(jobs)
+    bad = [f"merged with red checks: {', '.join(red)}"] if red else []
+    late = sorted(waiting + [n for n, r in jobs.items() if r["conclusion"] != "skipped" and (r.get("completed_at") or "") > merged_at])
+    if late:
+        bad.append(f"these finished (or ran again) after the merge: {', '.join(late)}")
+    missing = [n for n in expected_jobs(rules, repo, names, merged_at) if n not in jobs or jobs[n]["conclusion"] == "skipped"]
+    if missing:
+        bad.append(f"expected checks did not run: {', '.join(missing)}")
+    comments = pages(f"repos/{repo}/issues/{pull['number']}/comments")
+    verdict = latest_verdict(comments, before=merged_at)
+    if problem := review_problem(pull, verdict):
+        bad.append(problem)
+    reasons = explained(verdict[2] if verdict else "")
+    weaker = [f"weaker guard: {path} {what}" for path, what in weaker_files(files).items() if path not in reasons]
+    if merged_at >= rules.get("guard_lines_from", "9999"):
+        bad += weaker
+        weaker = []
+    notes = weaker + [c["body"].replace("\n\n", ": ")[:200] for c in comments if c["body"].startswith("MERGE OVERRIDE:")]
+    return bad, notes
+
+
+def audit(repo, rules, limit):
+    base = api(f"repos/{repo}")["default_branch"]
+    closed = api(f"repos/{repo}/pulls?state=closed&base={base}&sort=updated&direction=desc&per_page=100")
+    merged = sorted((p for p in closed if p["merged_at"]), key=lambda p: p["merged_at"], reverse=True)[:limit]
+    violations = 0
+    for pull in merged:
+        bad, notes = audit_pull(repo, pull, rules)
+        violations += len(bad)
+        if bad or notes:
+            print(f"#{pull['number']} {pull['title']} ({pull['merged_at'][:10]})")
+            show("  VIOLATION", bad)
+            show("  note", notes)
+    known = {p["merge_commit_sha"] for p in closed}
+    for commit in api(f"repos/{repo}/commits?sha={base}&per_page={limit}"):
+        if commit["sha"] not in known and not api(f"repos/{repo}/commits/{commit['sha']}/pulls"):
+            violations += 1
+            print(f"  VIOLATION: pushed to {base} with no pull request: {commit['sha'][:8]} {commit['commit']['message'].splitlines()[0]}")
+    if value := skip_variable(repo):
+        violations += 1
+        print(f"  VIOLATION: {SKIP_VARIABLE} is set: {value}")
+    red, running, _ = main_state(repo, base, rules)
+    show(f"note: {base} is red now", red + running)
+    print(f"{repo}: {len(merged)} merges checked, {violations} violations")
+    return 1 if violations else 0
+
+
+def main():
+    parser = argparse.ArgumentParser(prog="merge-pr", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("repo", help="OWNER/REPO")
+    parser.add_argument("number", nargs="?", type=int)
+    parser.add_argument("--check", action="store_true", help="report only")
+    parser.add_argument("--audit", action="store_true", help="check recent merges")
+    parser.add_argument("--limit", type=int, default=20, help="merges to audit")
+    parser.add_argument("--method", choices=["squash", "rebase", "merge"], default="squash")
+    parser.add_argument("--main-red-ok", metavar="WHY", help="merge although main is red; the reason is posted on the PR")
+    parser.add_argument("--timeout", type=float, default=45, help="minutes to wait for checks")
+    args = parser.parse_args()
+    if not re.fullmatch(r"[\w.-]+/[\w.-]+", args.repo) or args.audit == (args.number is not None):
+        parser.error("give OWNER/REPO and a pull request number, or --audit OWNER/REPO")
+    if args.main_red_ok is not None and len(args.main_red_ok.strip()) < MIN_REASON:
+        parser.error("--main-red-ok needs a real reason")
+    rules = json.loads(RULES.read_text())
+    try:
+        repo = api(f"repos/{args.repo}")["full_name"]  # a moved repo answers to its old name too
+        return audit(repo, rules, args.limit) if args.audit else merge(repo, args.number, rules, args)
+    except ApiError as error:
+        print(f"GitHub said no, nothing merged by this call: {error}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

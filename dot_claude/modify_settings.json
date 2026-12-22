@@ -5,7 +5,9 @@ src="$CHEZMOI_SOURCE_DIR"
 current=$(cat)
 merged=$(jq -n --slurpfile s "$src/.claude-settings.shared.json" --argjson keys "$(cat "$src/.claude-settings.local-keys")" \
   --argjson c "${current:-null}" \
-  '($c // {}) as $c | $s[0] + ($c | with_entries(select(.key as $k | $keys | index($k))))')
+  --arg tmp "$HOME/.cache/agent-tmp" \
+  '($c // {}) as $c | $s[0] + ($c | with_entries(select(.key as $k | $keys | index($k))))
+   | .env += {TMPDIR: $tmp, CLAUDE_CODE_TMPDIR: $tmp}')
 # unchanged settings are echoed back byte for byte, so chezmoi sees no diff
 if [[ -n "$current" ]] && jq -e -n --argjson a "$current" --argjson b "$merged" '$a == $b' >/dev/null; then
   printf '%s\n' "$current"

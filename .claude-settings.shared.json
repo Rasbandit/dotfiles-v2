@@ -82,6 +82,17 @@
             "statusMessage": "Checking subagent model..."
           }
         ]
+      },
+      {
+        "matcher": "Bash|Monitor",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "~/.claude/hooks/guard-git.py",
+            "timeout": 20,
+            "statusMessage": "Checking for merges and pushes to main..."
+          }
+        ]
       }
     ],
     "SessionStart": [
@@ -114,6 +125,16 @@
             "async": true
           }
         ]
+      },
+      {
+        "matcher": "Edit|Write|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "~/.claude/hooks/lint-edited.py",
+            "timeout": 20
+          }
+        ]
       }
     ],
     "Stop": [
@@ -132,6 +153,16 @@
             "type": "command",
             "command": "~/.claude/hooks/tmux-claude-state.sh done",
             "async": true
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "~/.claude/hooks/lint-edited.py",
+            "timeout": 600,
+            "statusMessage": "Linting edited repos..."
           }
         ]
       }
@@ -167,6 +198,16 @@
             "type": "command",
             "command": "echo 'NO DISCOVERY TWICE: This Explore agent just finished. If it discovered non-obvious information (entity IDs, auth paths, API quirks, gotchas, connection details), you MUST create or update a context doc NOW. In a repo: use /context-doc. Outside a repo: use /engram-save. Do NOT proceed to the next task until this is done.'",
             "statusMessage": "Context doc check for Explore findings..."
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "~/.claude/hooks/lint-edited.py",
+            "timeout": 600,
+            "statusMessage": "Linting edited repos..."
           }
         ]
       }
@@ -238,5 +279,11 @@
   "switchModelsOnFlag": true,
   "agentPushNotifEnabled": true,
   "skipAutoPermissionPrompt": true,
-  "bypassPermissionsAllowed": true
+  "bypassPermissionsAllowed": true,
+  "availableModels": [
+    "opus",
+    "sonnet",
+    "haiku"
+  ],
+  "enforceAvailableModels": true
 }

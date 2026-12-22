@@ -1,10 +1,12 @@
 ---
 name: triage
-description: Triage a pasted alert (Grafana, CloudWatch, ECS-TASK-CRASH, Sentry, Unraid, CI RED, PROD APPLY FAILED, Discord bot) - deploy noise or real, with evidence, then an issue or an alert fix. Use when the user pastes an alert, or asks "is this from you", "is this real", "are we fixing these".
+description: Triage a pasted alert, Engram production (CloudWatch, ECS-TASK-CRASH, CI RED, PROD APPLY FAILED, Sentry) or homelab (Unraid, Kuma, qBittorrent, Grafana) - deploy noise or real, with evidence, then an issue or an alert fix. Use when the user pastes an alert, or asks "is this from you", "is this real", "are we fixing these".
 argument-hint: <pasted alert text>
 ---
 
 Goal: in a few minutes, answer **real bug, expected noise, or our own action**. Prove it with evidence; never guess. Everything here is read-only: no prod changes, no restarts, no silences.
+
+**Homelab alert** (Unraid, FastRaid, SlowRaid, Kuma, qBittorrent, egress, any home service): follow the triage protocol in `~/Documents/code-projects/infra-triage/CLAUDE.md`, then report with step 4. Steps 1-3 are for Engram production.
 
 ## 1. Place it in time
 - Pull the alert's timestamp, service, and IDs (task ARN, run URL, alert name).
