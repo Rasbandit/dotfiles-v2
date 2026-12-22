@@ -12,7 +12,7 @@ sys.path.insert(0, str(CLAUDE / "hooks"))
 
 FAKE_GH = '''#!/usr/bin/env python3
 """gh api, answered from $FAKE_GH/state.json. A list under "then" is served one item per call."""
-import json, os, re, sys
+import json, os, re, sys, time
 home = os.environ["FAKE_GH"]
 args = sys.argv[1:]
 assert args[:2] == ["api", "--method"], args
@@ -32,6 +32,8 @@ if isinstance(answer, dict) and "then" in answer:
     if len(left) > 1:
         state[key]["then"] = left[1:]
         json.dump(state, open(home + "/state.json", "w"))
+if isinstance(answer, dict) and "sleep" in answer:
+    time.sleep(answer["sleep"])
 if isinstance(answer, dict) and "error" in answer:
     sys.exit(f"gh: {answer['error']}")
 if page > 1:

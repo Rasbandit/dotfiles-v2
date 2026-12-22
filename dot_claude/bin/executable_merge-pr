@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/python3 -Es
 """The one way to merge a pull request: wait for CI, prove it is safe, merge the exact commit.
 
   merge-pr OWNER/REPO N [--method squash|rebase|merge] [--main-red-ok "why"] [--timeout MIN]
@@ -43,10 +43,14 @@ def api(path, method="GET", **fields):
         command += ["-f", f"{key}={value}"]
     tries = 3 if method == "GET" else 1  # a write is never repeated blindly
     for attempt in range(tries):
-        done = subprocess.run(command, capture_output=True, text=True)
-        if done.returncode == 0:
-            return json.loads(done.stdout) if done.stdout.strip() else {}
-        error = ApiError(path, done.stderr + done.stdout)
+        try:
+            done = subprocess.run(command, capture_output=True, text=True, timeout=float(os.environ.get("MERGE_PR_API_TIMEOUT", "60")))
+        except subprocess.TimeoutExpired:  # it may hold the merge lock, so it must not wait for ever
+            error = ApiError(path, "GitHub did not answer in time")
+        else:
+            if done.returncode == 0:
+                return json.loads(done.stdout) if done.stdout.strip() else {}
+            error = ApiError(path, done.stderr + done.stdout)
         if attempt + 1 == tries or 400 <= error.status < 500:
             raise error
         time.sleep(poll_seconds())
@@ -71,19 +75,52 @@ def poll_seconds():
 # --- CI -------------------------------------------------------------------------------------
 
 
-def jobs_at(repo, sha):
+def workflow_runs(repo, sha):
+    return pages(f"repos/{repo}/actions/runs?head_sha={sha}", "workflow_runs")
+
+
+def suite(run):
+    return (run.get("check_suite") or {}).get("id")
+
+
+def severity(run):
+    if run["status"] != "completed":
+        return 2
+    return 3 if run["conclusion"] not in PASSED else int(run["conclusion"] != "skipped")
+
+
+def jobs_at(repo, sha, workflows=None):
     """The run that counts for each job name: the newest that was not skipped.
 
     A label event starts a second set of runs in which jobs skip; they must not hide a red one.
+    Two workflows may each have a job of one name: then the worst of the two counts.
     """
+    runs = [r for r in pages(f"repos/{repo}/commits/{sha}/check-runs", "check_runs") if r["name"] != "Dependabot"]  # that is version bumps
+    if workflows is None:
+        shared = len({(r["name"], suite(r)) for r in runs}) > len({r["name"] for r in runs})
+        workflows = workflow_runs(repo, sha) if shared else []
+    paths = {w["check_suite_id"]: w["path"] for w in workflows}
+    newest = {}
+    for run in runs:
+        key = (run["name"], paths.get(suite(run)))
+        if key not in newest or (run["conclusion"] != "skipped", run["id"]) > (newest[key]["conclusion"] != "skipped", newest[key]["id"]):
+            newest[key] = run
     chosen = {}
-    for run in pages(f"repos/{repo}/commits/{sha}/check-runs", "check_runs"):
-        if run["name"] == "Dependabot":  # version bumps, not a check of this commit
-            continue
-        rank = (run["conclusion"] != "skipped", run["id"])
-        if run["name"] not in chosen or rank > chosen[run["name"]][0]:
-            chosen[run["name"]] = (rank, run)
-    return {name: run for name, (_, run) in chosen.items()}
+    for (name, _), run in newest.items():
+        if name not in chosen or severity(run) > severity(chosen[name]):
+            chosen[name] = run
+    return chosen
+
+
+def workflow_state(workflows):
+    """(red, waiting) for whole workflows. A job that `needs` another has no check run until that one ends,
+    and a workflow that cannot start never has one."""
+    newest = {}
+    for run in sorted(workflows, key=lambda w: w["id"]):
+        if run["event"] in ("pull_request", "pull_request_target", "push"):
+            newest[run["path"]] = run
+    red = [f"{path} ({w['conclusion']})" for path, w in newest.items() if w["status"] == "completed" and w["conclusion"] not in PASSED]
+    return red, [path for path, w in newest.items() if w["status"] != "completed"]
 
 
 def split_jobs(jobs):
@@ -123,9 +160,13 @@ def runs_on_pull_requests(repo, base):
 
 def ci_state(repo, sha, files, rules, base):
     """(problems, waiting, notes) for the checks of one commit."""
-    jobs = jobs_at(repo, sha)
+    workflows = workflow_runs(repo, sha)
+    jobs = jobs_at(repo, sha, workflows)
     red, waiting = split_jobs(jobs)
     problems = [f"check is red: {name} ({jobs[name]['conclusion']})" for name in red]
+    red_workflows, running = workflow_state(workflows)
+    problems += [] if red else [f"workflow is red: {text}" for text in red_workflows]  # a red job says it better
+    waiting += [] if waiting else running
     notes = []
     status = api(f"repos/{repo}/commits/{sha}/status")
     if status.get("total_count"):
@@ -147,6 +188,14 @@ def ci_state(repo, sha, files, rules, base):
         else:
             notes.append("no checks ran: this repo has no CI for pull requests")
     return problems, waiting, notes
+
+
+def still_running(repo, number, head):
+    """The cheap look between two full ones: same head, and a job runs while none is red."""
+    if api(f"repos/{repo}/pulls/{number}")["head"]["sha"] != head:
+        return False
+    red, waiting = split_jobs(jobs_at(repo, head, []))
+    return bool(waiting) and not red
 
 
 def main_state(repo, base):
@@ -173,7 +222,10 @@ def main_state(repo, base):
 
 # --- Review ---------------------------------------------------------------------------------
 
-VERDICT = re.compile(r"^\W*ADVERSARIAL REVIEW:\W*(APPROVE|REQUEST_CHANGES)\W*@\W*([0-9a-fA-F]+)")
+# Quoted (`>`) or fenced text is not a verdict. One that cannot be read is no approval, and hides older ones.
+START = r"^(?!\s*```)[^\w>]*ADVERSARIAL REVIEW\b"
+REVIEW = re.compile(START + r"[^\n:]{0,40}:")
+VERDICT = re.compile(START + r":\W*(APPROVE|REQUEST_CHANGES)\W*@\W*([0-9a-fA-F]+)")
 
 
 def latest_verdict(comments, before=None):
@@ -183,6 +235,8 @@ def latest_verdict(comments, before=None):
             continue
         if match := VERDICT.match(comment["body"]):
             found = (match[1], match[2].lower(), comment["body"])
+        elif REVIEW.match(comment["body"]):
+            found = (None, "", comment["body"])
     return found
 
 
@@ -197,6 +251,8 @@ def review_problem(pull, verdict):
     if not verdict:
         return "no ADVERSARIAL REVIEW comment"
     word, sha, _ = verdict
+    if not word:
+        return "latest review cannot be read: its first line must be 'ADVERSARIAL REVIEW: APPROVE @ <sha>', or REQUEST_CHANGES"
     if sha != head:
         short = " (write all 40 characters)" if len(sha) < 40 and head.startswith(sha) else ""
         return f"latest review names {sha}, the head is {head}{short}"
@@ -350,6 +406,11 @@ def skip_variable(repo):
         raise
 
 
+def touched(files):
+    """Every path a pull request changes, the old name of a renamed file too."""
+    return [name for f in files for name in (f["filename"], f.get("previous_filename")) if name]
+
+
 def judge(repo, number, rules, main_red_ok=None):
     """Everything that decides a merge, read fresh. Returns (pull, problems, waiting, notes)."""
     pull = api(f"repos/{repo}/pulls/{number}")
@@ -357,7 +418,7 @@ def judge(repo, number, rules, main_red_ok=None):
         return pull, [f"the pull request is {'merged' if pull['merged'] else pull['state']}"], [], []
     head, base = pull["head"]["sha"], pull["base"]["ref"]
     files = pages(f"repos/{repo}/pulls/{number}/files")
-    names = [f["filename"] for f in files]
+    names = touched(files)
     problems, waiting, notes = ci_state(repo, head, names, rules, base)
     if pull["draft"]:
         problems.append("it is a draft")
@@ -419,6 +480,20 @@ def wait_for_checks(repo, number, rules, args):
             print(f"TIMED OUT after {args.timeout:g} minutes, not merged")
             sys.exit(3)
         time.sleep(poll_seconds())
+        while time.monotonic() < deadline and still_running(repo, number, pull["head"]["sha"]):
+            time.sleep(poll_seconds())
+
+
+def send_merge(repo, number, head, method):
+    try:
+        return api(f"repos/{repo}/pulls/{number}/merge", "PUT", sha=head, merge_method=method)
+    except ApiError as error:
+        if 400 <= error.status < 500:
+            raise
+        pull = api(f"repos/{repo}/pulls/{number}")  # no clear answer: it may have merged all the same
+        if not pull["merged"]:
+            raise
+        return {"merged": True, "sha": pull["merge_commit_sha"]}
 
 
 def merge(repo, number, rules, args):
@@ -440,7 +515,7 @@ def merge(repo, number, rules, args):
             return 1
         if any("let through" in note for note in notes):
             api(f"repos/{repo}/issues/{number}/comments", "POST", body=f"MERGE OVERRIDE: main was red, merged anyway @ {head}\n\n{args.main_red_ok}")
-        done = api(f"repos/{repo}/pulls/{number}/merge", "PUT", sha=head, merge_method=args.method)
+        done = send_merge(repo, number, head, args.method)
     if not done.get("merged"):
         print(f"REFUSED: GitHub did not merge: {done.get('message')}")
         return 1
@@ -455,7 +530,7 @@ def audit_pull(repo, pull, rules):
     """(violations, notes) for a merged pull request, judged by what was there when it merged."""
     head, merged_at = pull["head"]["sha"], pull["merged_at"]
     files = pages(f"repos/{repo}/pulls/{pull['number']}/files")
-    names = [f["filename"] for f in files]
+    names = touched(files)
     jobs = jobs_at(repo, head)
     red, waiting = split_jobs(jobs)
     bad = [f"merged with red checks: {', '.join(red)}"] if red else []

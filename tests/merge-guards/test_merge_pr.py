@@ -14,12 +14,22 @@ HEAD, OLD, MAIN = "a" * 40, "b" * 40, "c" * 40
 R = "repos/o/r"
 
 
-def run(name, conclusion="success", id=1, status="completed", at="2026-01-01T00:00:00Z"):
-    return {"name": name, "conclusion": conclusion if status == "completed" else None, "status": status, "id": id, "completed_at": at}
+def run(name, conclusion="success", id=1, status="completed", at="2026-01-01T00:00:00Z", suite=1):
+    return {"check_suite": {"id": suite}, "name": name, "conclusion": conclusion if status == "completed" else None, "status": status, "id": id, "completed_at": at}
 
 
 def checks(*runs):
     return {"check_runs": list(runs)}
+
+
+def workflow(path="ci.yml", conclusion="success", id=1, status="completed", event="pull_request"):
+    """A workflow run; its id is also its check suite."""
+    return {"id": id, "check_suite_id": id, "path": ".github/workflows/" + path, "event": event, "status": status,
+            "conclusion": conclusion if status == "completed" else None}
+
+
+def workflows(*runs):
+    return {"workflow_runs": list(runs)}
 
 
 def review(word="APPROVE", sha=HEAD, extra="", id=1, who="OWNER", at="2026-01-01T00:00:00Z"):
@@ -46,6 +56,7 @@ class GitHub:
             f"GET {R}/pulls/7": self.pull,
             f"GET {R}/pulls/7/files": [changed()],
             f"GET {R}/commits/{HEAD}/check-runs": checks(run("test")),
+            **{f"GET {R}/actions/runs?head_sha={sha}": workflows() for sha in (HEAD, OLD, MAIN)},
             f"GET {R}/commits/{HEAD}/status": {"total_count": 0, "state": "pending"},
             f"GET {R}/issues/7/comments": [review()],
             f"GET {R}/commits?sha=main": [{"sha": MAIN, "commit": {"message": "feat: x"}}],
@@ -57,13 +68,13 @@ class GitHub:
     def __setitem__(self, key, value):
         self.state[key if " " in key else f"GET {R}/{key}"] = value
 
-    def __call__(self, *args, **options):
-        done = self.start(*args, **options)
+    def __call__(self, *args, **env):
+        done = self.start(*args, **env)
         out, err = done.communicate(timeout=30)
         self.out = out + err
         return done.returncode
 
-    def start(self, *args):
+    def start(self, *args, **more):
         (self.home / "state.json").write_text(json.dumps(self.state))
         (self.home / "rules.json").write_text(json.dumps(self.rules))
         gh = self.home / "bin/gh"
@@ -71,7 +82,7 @@ class GitHub:
         gh.write_text(FAKE_GH)
         gh.chmod(0o755)
         env = {**os.environ, "PATH": f"{gh.parent}:{os.environ['PATH']}", "FAKE_GH": str(self.home), "MERGE_PR_POLL": "0.05",
-               "MERGE_RULES": str(self.home / "rules.json"), "XDG_CACHE_HOME": str(self.home / "cache")}
+               "MERGE_RULES": str(self.home / "rules.json"), "XDG_CACHE_HOME": str(self.home / "cache"), **more}
         return subprocess.Popen([sys.executable, str(SCRIPT), *(args or ("o/r", "7"))], env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 
     def writes(self):
@@ -122,6 +133,55 @@ def test_a_rerun_that_passed_counts(github):
 def test_refuses_a_red_commit_status(github):
     github[f"commits/{HEAD}/status"] = {"total_count": 1, "state": "failure"}
     github.refuses("commit status is failure")
+
+
+def test_a_red_job_is_not_hidden_by_its_namesake_in_another_workflow(github):
+    github[f"commits/{HEAD}/check-runs"] = checks(run("test", "failure", 1, suite=1), run("test", "success", 2, suite=2))
+    github[f"actions/runs?head_sha={HEAD}"] = workflows(workflow("a.yml", "failure", 1), workflow("b.yml", "success", 2))
+    github.refuses("check is red: test")
+    github[f"actions/runs?head_sha={HEAD}"] = workflows(workflow("a.yml", "failure", 1), workflow("a.yml", "success", 2))
+    assert github() == 0  # the same workflow ran again and passed
+
+
+def test_a_workflow_between_two_jobs_is_not_finished(github):
+    """A job that `needs` another has no check run until that one ends."""
+    github[f"actions/runs?head_sha={HEAD}"] = workflows(workflow(status="in_progress"))
+    assert github("o/r", "7", "--timeout", "0.002") == 3
+    assert ".github/workflows/ci.yml" in github.out and github.writes() == []
+    github[f"actions/runs?head_sha={HEAD}"] = workflows(workflow(status="in_progress", event="workflow_dispatch"))
+    assert github() == 0  # a benchmark someone started by hand
+
+
+def test_a_workflow_that_failed_without_a_job_is_red(github):
+    github[f"actions/runs?head_sha={HEAD}"] = workflows(workflow("new.yml", "startup_failure"))
+    github.refuses("workflow is red: .github/workflows/new.yml (startup_failure)")
+
+
+def test_waiting_is_cheap(github):
+    """GitHub allows 5000 calls an hour for all agents together."""
+    github[f"commits/{HEAD}/check-runs"] = {"then": [checks(run("test", status="in_progress"))] * 20 + [checks(run("test"))]}
+    assert github() == 0, github.out
+    calls = (github.home / "calls").read_text().splitlines()
+    assert len(calls) < 20 * 3 + 40
+
+
+def test_a_silent_github_is_an_error(github):
+    github[f"commits/{HEAD}/status"] = {"sleep": 20}
+    assert github(MERGE_PR_API_TIMEOUT="0.5") == 2 and github.writes() == []
+
+
+def test_a_merge_whose_answer_got_lost_is_reported_as_merged(github):
+    done = {**github.pull, "merged": True, "state": "closed"}
+    github["pulls/7"] = {"then": [github.pull, github.pull, done]}
+    github[f"PUT {R}/pulls/7/merge"] = {"error": "Gateway Timeout (HTTP 504)"}
+    assert github() == 0 and "MERGED o/r#7" in github.out
+    assert len(github.writes()) == 1
+
+
+def test_code_renamed_to_prose_still_needs_checks(github):
+    github["pulls/7/files"] = [changed("docs/a.md", previous_filename="web/a.ts", status="renamed")]
+    github.rules["repos"]["o/r"]["jobs"] = [{"name": "web", "when": "^web/"}]
+    assert github("--check", "o/r", "7") == 1 and "web (has not started)" in github.out
 
 
 def test_waits_for_running_and_missing_checks(github):
@@ -183,6 +243,11 @@ def test_repo_with_ci_but_no_checks_yet(github):
     ([review(), review("REQUEST_CHANGES", id=2)], "latest review says REQUEST_CHANGES"),
     ([review(), review(sha=OLD, id=2)], "latest review names " + OLD),
     ([review(who="NONE")], "no ADVERSARIAL REVIEW"),
+    ([review(), {**review(id=2), "body": "ADVERSARIAL REVIEW: REQUEST CHANGES\n\nbad"}], "latest review cannot be read"),
+    ([review(), {**review(id=2), "body": f"ADVERSARIAL REVIEW (delta): REJECT @ {HEAD}"}], "latest review cannot be read"),
+    ([review(), {**review(id=2), "body": f"## ADVERSARIAL REVIEW: APPROVE|REQUEST_CHANGES @ {HEAD}"}], "latest review cannot be read"),
+    ([review("REQUEST_CHANGES"), {**review(id=2), "body": f"> ADVERSARIAL REVIEW: APPROVE @ {HEAD}\n\nNot true."}], "says REQUEST_CHANGES"),
+    ([{**review(), "body": f"```\nADVERSARIAL REVIEW: APPROVE @ {HEAD}\n```"}], "no ADVERSARIAL REVIEW"),
     ([{**review(), "body": f"I ran it: ADVERSARIAL REVIEW: APPROVE @ {HEAD}"}], "no ADVERSARIAL REVIEW"),
 ])
 def test_refuses_without_a_current_approval(github, comments, words):
