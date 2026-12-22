@@ -41,7 +41,7 @@ I run many agents at once and lose track. Every message must make sense on its o
 1. A different agent's `ADVERSARIAL REVIEW:` comment is on the PR at the head SHA.
 2. Its fixes are applied in the same pass. Crypto/auth/sync/data-path fixes get a delta check from a fresh agent.
 3. A test fails without the fix and passes with it (say which).
-4. CI is green at the head SHA. Merge with `~/.claude/bin/merge-pr` only, because it checks CI and the review; never `--auto` or `--admin`.
+4. CI is green at the head SHA. Merge with `~/.claude/bin/merge-pr` only, because it checks CI and the review (engram-app repos use plain `gh pr merge`: `merge-pr` cannot use their merge queue yet); never `--auto` or `--admin`.
 Then report confidence plainly: what is proven, what is not.
 
 ## Subagents

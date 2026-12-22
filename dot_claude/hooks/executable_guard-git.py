@@ -1,6 +1,7 @@
 #!/usr/bin/python3 -Es
 """PreToolUse hook for Bash. Blocks (exit 2):
-- every way to merge a pull request except ~/.claude/bin/merge-pr
+- every way to merge a pull request except ~/.claude/bin/merge-pr (and plain `gh pr merge` for the owners in gh_merge_ok,
+  whose merge queue merge-pr cannot use)
 - a push or API write straight to main or master, except in the repos that work on main
 - `git commit` in one of the owner's repos whose lefthook hooks are not installed in the clone
 
@@ -20,7 +21,7 @@ import signal
 import sys
 from pathlib import Path
 
-from repos import git, guarded, is_guarded, main_is_open, slug
+from repos import gh_may_merge, git, guarded, is_guarded, main_is_open, slug
 from shell_commands import Unreadable, commands
 
 MAIN = {"main", "master"}
@@ -89,11 +90,22 @@ def rest_write(program, words):
     return None
 
 
-def merge_problem(words):
+def merges_into(rest, folder):
+    """OWNER/REPO that a gh pr merge goes to: its pull request address, its -R, else the clone it runs in."""
+    for word in rest:
+        if address := re.match(r"https://github\.com/([^/]+/[^/]+)/pull/", word):
+            return address[1]
+    return option(rest, "-R", "--repo") or slug(git(folder, "remote", "get-url", "origin"))
+
+
+def merge_problem(words, folder, repo_from_env):
     program, rest = words[0], words[1:]
     if program == "gh" or program.startswith("$"):
         bare = [w for n, w in enumerate(rest) if not w.startswith("-") and (n == 0 or rest[n - 1] not in ("-R", "--repo"))]
         if bare[:2] == ["pr", "merge"] and not {"--help", "-h", "--disable-auto"} & set(rest):
+            forced = any(w.split("=")[0] in ("--admin", "--auto") for w in rest)
+            if not forced and not repo_from_env and gh_may_merge(merges_into(rest, folder)):
+                return None
             return f"gh pr merge skips the checks. {USE}"
         if bare[:1] == ["api"]:
             return rest_write("gh", rest[rest.index("api") + 1 :])
@@ -229,7 +241,7 @@ def problem(command, cwd):
                     branches[top], left[top] = name, branch
             if action == "commit" and "--help" not in args and (why := commit_problem(folder)):
                 return why
-        elif why := merge_problem(words):
+        elif why := merge_problem(words, cwd, "GH_REPO" in command or "GH_REPO" in os.environ):
             return why
     return None
 

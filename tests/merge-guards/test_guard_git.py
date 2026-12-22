@@ -314,3 +314,23 @@ def test_unreadable_merges_with_a_repo_option_or_graphql_are_blocked(hook, tmp_p
 @pytest.mark.parametrize("name", ["ayn-thor-setup", "interview-copilot"])  # the first is the repo of the android-gaming folder
 def test_repos_that_work_on_main(hook, clone, name):
     assert bash(hook, "git push origin main", clone(name, owner="Rasbandit")).returncode == 0
+
+
+@pytest.mark.parametrize("command,code", [
+    ("gh pr merge 1", 0),
+    ("gh pr merge 1 --squash --match-head-commit abc", 0),
+    ("cd ../elsewhere && gh pr merge 1 -R engram-app/engram", 0),
+    ("gh pr merge https://github.com/engram-app/Engram/pull/1", 0),
+    ("gh pr merge 1 --admin", 2),
+    ("gh pr merge 1 --admin=true", 2),
+    ("gh pr merge 1 --auto", 2),
+    ("gh pr merge 1 -R super-randomizer/rando", 2),
+    ("gh pr merge 1 --repo=super-randomizer/rando", 2),
+    ("gh pr merge https://github.com/super-randomizer/rando/pull/1", 2),
+    ("GH_REPO=super-randomizer/rando gh pr merge 1", 2),
+    ("export GH_REPO=super-randomizer/rando; gh pr merge 1", 2),
+    ("gh api -X PUT repos/engram-app/Engram/pulls/1/merge", 2),
+])
+def test_owners_with_a_merge_queue_may_use_gh(hook, clone, command, code):
+    clone("elsewhere")
+    assert bash(hook, command, clone("Engram", owner="engram-app")).returncode == code
