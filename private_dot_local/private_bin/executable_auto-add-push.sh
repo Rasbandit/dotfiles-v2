@@ -34,7 +34,7 @@ chezmoi re-add
 # (minus the temp paths: modify_settings.json sets those per machine)
 claude="$HOME/.claude/settings.json"
 if [ -f "$claude" ]; then
-    shared=$(jq --slurpfile k .claude-settings.local-keys 'delpaths([$k[0][] | [.]]) | del(.env.TMPDIR, .env.CLAUDE_CODE_TMPDIR) | select(type == "object" and length > 0)' "$claude")
+    shared=$(jq --slurpfile k .claude-settings.local-keys 'delpaths([$k[0][] | [.]]) | del(.env.TMPDIR, .env.CLAUDE_CODE_TMPDIR) | del(.env | select(. == {})) | select(type == "object" and length > 0)' "$claude")
     # nothing to share (a blank or reset file) must not empty the settings of every machine
     [ -z "$shared" ] || jq -e -n --argjson a "$shared" --slurpfile b .claude-settings.shared.json '$a == $b[0]' >/dev/null ||
         printf '%s\n' "$shared" > .claude-settings.shared.json

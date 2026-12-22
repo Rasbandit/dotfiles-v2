@@ -25,7 +25,7 @@ HOME=$work/a bash -euo pipefail -c "$copy_back"
 check "a new key is shared, and nothing else changes" 'jq -e --slurpfile b before.json "del(.env.NEW) == \$b[0] and .env.NEW == \"1\"" .claude-settings.shared.json >/dev/null'
 cp .claude-settings.shared.json before.json
 # nothing to share: empty, blank, null, {}, only per-machine keys, cut off halfway
-for text in '' $'\n' null '{}' '{"model":"opus"}' '{"hooks":'; do
+for text in '' $'\n' null '{}' '{"model":"opus"}' '{"env":{"TMPDIR":"/x","CLAUDE_CODE_TMPDIR":"/x"}}' '{"hooks":'; do
   printf '%s' "$text" >a/.claude/settings.json; cp before.json .claude-settings.shared.json
   HOME=$work/a bash -euo pipefail -c "$copy_back" 2>/dev/null
   check "settings file holding $(printf %q "$text") changes nothing" 'cmp -s before.json .claude-settings.shared.json'
