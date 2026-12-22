@@ -95,7 +95,7 @@ def rest_write(program, words):
 MERGE_VALUES = {"-R": "--repo", "-b": "--body", "-F": "--body-file", "-t": "--subject", "-A": "--author-email", "--match-head-commit": "--match-head-commit"}
 PULL = re.compile(r"https?://(?:www\.)?github\.com/([^/\s]+/[^/\s]+)/pull/", re.I)
 # the merge may run against another repo or folder than this line shows
-ELSEWHERE = re.compile(r"GH_REPO|\bpopd\b|\benv\s[^\n;|&]*(-\w*C|--chdir)|--working-directory")
+ELSEWHERE = re.compile(r"GH_REPO|GIT_DIR|\bpopd\b|\benv\s[^\n;|&]*(-\w*C|--chdir)|--working-directory")
 
 
 def merge_call(rest):
@@ -103,6 +103,9 @@ def merge_call(rest):
     names, repo, switches, at = [], None, set(), 0
     while at < len(rest):
         word, at = rest[at], at + 1
+        if re.match(r"(-[dmrs]+|--[\w-]+)\s", word):  # a variable that holds several switches
+            rest, at = word.split() + rest[at:], 0
+            continue
         if word.startswith("--"):
             name, equals, value = word.partition("=")
             if name in MERGE_VALUES.values():
@@ -127,7 +130,7 @@ def merge_call(rest):
 
 def merges_with_gh(pull, repo, folder, command):
     """Whether every repo this merge could go to belongs to an owner in gh_merge_ok."""
-    if ELSEWHERE.search(command) or "GH_REPO" in os.environ:
+    if ELSEWHERE.search(command) or {"GH_REPO", "GIT_DIR"} & set(os.environ):
         return False
     if address := PULL.match(pull):
         return gh_may_merge(address[1])
@@ -139,6 +142,8 @@ def merges_with_gh(pull, repo, folder, command):
     else:  # gh may pick any remote of the clone, `upstream` before `origin`
         remotes = (git(folder, "remote", "-v") or "").splitlines()
         targets += [slug(line.split()[1]) for line in remotes] or [None]
+        chosen = (git(folder, "config", "--get-regexp", r"^remote\..*\.gh-resolved$") or "").splitlines()  # gh repo set-default
+        targets += [repo for repo in (line.split()[-1] for line in chosen) if repo != "base"]
     return all(gh_may_merge(target) for target in targets)
 
 

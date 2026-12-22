@@ -367,3 +367,27 @@ def test_a_fork_with_another_upstream_is_not_open(hook, clone):
     folder = clone("Engram", owner="engram-app")
     git_run(folder, "remote", "add", "upstream", "https://github.com/super-randomizer/rando.git")
     assert bash(hook, "gh pr merge 1", folder).returncode == 2
+
+
+@pytest.mark.parametrize("command", [
+    "GIT_DIR=../elsewhere/.git gh pr merge 1",
+    "F='--admin --squash'; gh pr merge 1 $F",
+    "F='-s --auto'; gh pr merge 1 $F",
+])
+def test_variables_do_not_hide_a_merge(hook, clone, command):
+    clone("elsewhere")
+    assert bash(hook, command, clone("Engram", owner="engram-app")).returncode == 2
+
+
+def test_the_repo_set_with_gh_set_default_counts(hook, clone):
+    folder = clone("Engram", owner="engram-app")
+    git_run(folder, "config", "remote.origin.gh-resolved", "base")
+    assert bash(hook, "gh pr merge 1", folder).returncode == 0
+    git_run(folder, "config", "remote.origin.gh-resolved", "super-randomizer/rando")
+    assert bash(hook, "gh pr merge 1", folder).returncode == 2
+
+
+def test_a_merge_queue_owner_keeps_the_other_guards(hook, clone):
+    folder = clone("Engram", owner="engram-app", lefthook=True)
+    assert bash(hook, "git push origin main", folder).returncode == 2
+    assert bash(hook, "git commit -m x", folder).returncode == 2

@@ -1,5 +1,5 @@
 {
-  "guarded_owners": ["Rasbandit", "super-randomizer"],
+  "guarded_owners": ["Rasbandit", "super-randomizer", "engram-app"],
   "gh_merge_ok": ["engram-app"],
   "push_to_main_ok": ["Rasbandit/dotfiles-v2", "Rasbandit/ayn-thor-setup", "Rasbandit/interview-copilot"],
   "prose": "(\\.md|^LICENSE[^/]*|^docs/.*)$",
