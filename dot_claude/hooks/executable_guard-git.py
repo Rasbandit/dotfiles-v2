@@ -112,16 +112,19 @@ def git_parts(words, cwd):
     return cwd, words[n] if n < len(words) else "", words[n + 1 :]
 
 
-def switched_to(folder, args):
-    """The branch a git checkout or switch goes to, or None when it only restores files."""
+def switched_to(folder, action, args, left):
+    """The branch a git checkout or switch goes to, or None when it only restores files. left: the one this line was on before."""
+    args = [re.sub(r"^-[qflt]+(?=[bBcC])", "-", a) for a in args]  # -qb NAME is -q -b NAME
     if new := option(args, "-b", "-B", "-c", "-C", "--create", "--orphan"):
         return new
     names = [a for a in args if a == "-" or not a.startswith("-")]
     if len(names) != 1 or "--" in args:
         return None
     if names[0] == "-":
-        return git(folder, "rev-parse", "--abbrev-ref", "@{-1}")
-    known = names[0] in MAIN or any(git(folder, "rev-parse", "-q", "--verify", f"refs/{kind}/{names[0]}") for kind in ("heads", "remotes/origin"))
+        return left or git(folder, "rev-parse", "--abbrev-ref", "@{-1}")
+    if {"-t", "--track"} & set(args):
+        return names[0].partition("/")[2]
+    known = action == "switch" or names[0] in MAIN or any(git(folder, "rev-parse", "-q", "--verify", f"refs/{kind}/{names[0]}") for kind in ("heads", "remotes/origin"))
     return names[0] if known else None
 
 
@@ -196,7 +199,7 @@ def problem(command, cwd):
         found = commands(command)
     except Unreadable:
         return names_a_merge(command)
-    variables, outside, branches = dict(os.environ), [], {}  # branches: what this line checked out, per clone
+    variables, outside, branches, left = dict(os.environ), [], {}, {}  # what this line checked out and left, per clone
     for words in found:
         if words[0] == "(":
             outside.append((cwd, dict(variables)))
@@ -216,12 +219,14 @@ def problem(command, cwd):
             cwd = (top_of(cwd) if here else None) or os.path.join(cwd, words[1])
         elif words[0] == "git":
             folder, action, args = git_parts(words, cwd)
-            if action in ("checkout", "switch") and (name := switched_to(folder, args)):
-                branches[top_of(folder)] = name
-            if action == "push":
-                branch = branches.get(top_of(folder)) or git(folder, "symbolic-ref", "--short", "HEAD") or ""
-                if why := push_problem(folder, args, branch):
-                    return why
+            if action in ("checkout", "switch", "push"):
+                top = top_of(folder)
+                branch = branches.get(top) or git(folder, "symbolic-ref", "--short", "HEAD") or ""
+                if action == "push":
+                    if why := push_problem(folder, args, branch):
+                        return why
+                elif name := switched_to(folder, action, args, left.get(top)):
+                    branches[top], left[top] = name, branch
             if action == "commit" and "--help" not in args and (why := commit_problem(folder)):
                 return why
         elif why := merge_problem(words):

@@ -280,6 +280,21 @@ def test_a_branch_made_on_the_same_line_may_be_pushed(hook, clone, command):
     assert bash(hook, command, folder).returncode == 0
 
 
+@pytest.mark.parametrize("command", [
+    "git checkout -qb fix/y origin/main", "git switch -qc fix/y", "git checkout --track origin/feat/r", "git fetch && git switch feat/new",
+])
+def test_short_ways_to_reach_a_branch_are_followed(hook, clone, command):
+    folder = clone("on-main", branch="main")
+    assert bash(hook, f"{command} && git push -u origin HEAD", folder).returncode == 0
+
+
+def test_dash_goes_back_to_the_branch_the_line_left(hook, clone):
+    feature, main = clone(), clone("on-main", branch="main")
+    git_run(main, "branch", "feat/old")
+    assert bash(hook, "git checkout main && git pull; git checkout - && git push", feature).returncode == 0
+    assert bash(hook, "git checkout feat/old && git checkout - && git push", main).returncode == 2
+
+
 def test_restoring_a_file_does_not_change_the_branch(hook, clone):
     folder = clone("on-main", branch="main")
     for command in ("git checkout notes.txt && git push", "git checkout feat/z -- notes.txt && git push"):
