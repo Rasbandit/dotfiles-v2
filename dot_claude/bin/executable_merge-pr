@@ -183,6 +183,8 @@ def ci_state(repo, sha, files, rules, base):
     if not jobs and not expected:
         if all(re.search(rules["prose"], f) for f in files):
             notes.append("no checks ran: only prose changed")
+        elif repo in rules.get("no_ci", []):  # the owner's list: its workflows have no machine to run on
+            notes.append("no checks ran: the rules list this repo as having no CI")
         elif runs_on_pull_requests(repo, base):
             waiting.append("any check at all (this repo has CI for pull requests)")
         else:

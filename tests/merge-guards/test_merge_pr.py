@@ -235,6 +235,24 @@ def test_repo_with_ci_but_no_checks_yet(github):
     assert github() == 0 and "only prose" in github.out
 
 
+def test_repo_listed_as_having_no_ci(github):
+    import base64
+
+    github.rules["repos"] = {}
+    github[f"commits/{HEAD}/check-runs"] = checks()
+    github["contents/.github/workflows?ref=main"] = [{"name": "ci.yml", "path": ".github/workflows/ci.yml"}]
+    github["contents/.github/workflows/ci.yml?ref=main"] = {"content": base64.b64encode(b"on:\n  pull_request:\n").decode()}
+    github.rules["no_ci"] = ["o/other"]
+    assert github("o/r", "7", "--timeout", "0") == 3
+    github.rules["no_ci"] = ["o/r"]
+    assert github("o/r", "7", "--check") == 0 and "list this repo as having no CI" in github.out
+    github[f"commits/{HEAD}/check-runs"] = checks(run("lint", "failure"))
+    github.refuses("check is red: lint")
+    github[f"commits/{HEAD}/check-runs"] = checks()
+    github["issues/7/comments"] = []
+    github.refuses("no ADVERSARIAL REVIEW")
+
+
 @pytest.mark.parametrize("comments, words", [
     ([], "no ADVERSARIAL REVIEW"),
     ([review(sha=OLD)], "latest review names " + OLD),
