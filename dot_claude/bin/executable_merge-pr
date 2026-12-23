@@ -496,7 +496,7 @@ def own_words(body):
     """The review without quotes and fenced blocks: those repeat what someone else wrote."""
     lines, fence = [], ""
     for line in (body or "").splitlines():
-        mark = re.match(r"\s*(`{3,}|~{3,})(.*)$", line)
+        mark = re.match(r"\s*(`{3,}(?!.*`)|~{3,})(.*)$", line)
         if fence:  # only a bare mark of the same kind, at least as long, ends a block
             if mark and mark[1].startswith(fence) and not mark[2].strip():
                 fence = ""
@@ -515,10 +515,10 @@ def explained(body):
 
 def fix_lines(body):
     """(files the author may change, lines that mention `FIX:` but cannot be read: never skip one silently)."""
-    fixes, unread = set(), []
-    for line in own_words(body):
-        if re.search(r"\bFIX\b\W*:", line, re.I):
-            match = re.match(r"[\s*-]*FIX:\s*(?:`([^`]+)`|([^`:\s]+))\s*:\s*\S", line)
+    fixes, unread, own = set(), [], own_words(body)
+    for line in (body or "").splitlines():
+        if re.search(r"\bFIX\b\W*:", line, re.I) and not re.match(r"\s*>", line):
+            match = line in own and re.match(r"[\s*-]*FIX:\s*(?:`([^`]+)`|([^`:\s]+))\s*:\s*\S", line)  # in a code block: unread
             fixes.add(match[1] or match[2]) if match else unread.append(line.strip())
     return fixes, unread
 

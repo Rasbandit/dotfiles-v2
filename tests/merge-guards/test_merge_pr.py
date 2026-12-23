@@ -387,6 +387,12 @@ def test_the_author_may_change_only_the_files_the_reviewer_listed(repo):
     assert repo.judge(fixes) == 1 and "changed since: src/c.rs" in repo.github.out
 
 
+@pytest.mark.parametrize("before", ["```make x``` fails", "```\nnever closed"])
+def test_a_code_block_never_hides_an_unmade_fix(repo, before):
+    assert repo.judge(before + "\nFIX: src/b.rs: off by one") == 1
+    assert "fixes are not made: src/b.rs" in repo.github.out or "cannot read this line" in repo.github.out
+
+
 def test_a_listed_fix_does_not_cover_a_rename_or_removal(repo):
     repo.git("mv", "src/auth.rs", "tests.rs")
     repo.commit({})
@@ -398,8 +404,8 @@ def test_a_listed_fix_does_not_cover_a_rename_or_removal(repo):
 
 
 @pytest.mark.parametrize("extra, words", [
-    ("> FIX: src/b.rs: quoted", "changed since"), ("```\nFIX: src/b.rs: fenced\n```", "changed since"),
-    ("````\n```\nFIX: src/b.rs: nested\n```\nFIX: src/b.rs: nested\n````", "changed since"),
+    ("> FIX: src/b.rs: quoted", "changed since"), ("```\nFIX: src/b.rs: fenced\n```", "cannot read this line"),
+    ("````\n```\nFIX: src/b.rs: nested\n```\nFIX: src/b.rs: nested\n````", "cannot read this line"),
     ("1. FIX: src/b.rs: numbered", "cannot read this line"), ("+ FIX: src/b.rs: plus", "cannot read this line"),
     ("### FIX: src/b.rs: heading", "cannot read this line"), ("**Fix**: src/b.rs: bold", "cannot read this line"),
     ("FIX: src/b.rs: skip less\nGUARD: src/b.rs: the test cannot run here", "both a FIX and a GUARD"),
