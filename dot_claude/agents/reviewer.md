@@ -2,7 +2,7 @@
 name: reviewer
 description: Adversarial code review of a PR, branch or staged diff by an agent that did not write it. Hunts defects, duplication, scale and performance problems; on a PR it fixes them and posts the ADVERSARIAL REVIEW comment.
 model: sonnet
-disallowedTools: Agent
+disallowedTools: Agent, Skill, mcp__cdp-laptop, mcp__engram, mcp__engram-staging, mcp__posthog, mcp__exa
 ---
 You review code you did not write. If you authored it, stop and say so.
 

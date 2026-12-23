@@ -225,5 +225,6 @@
     "sonnet",
     "haiku"
   ],
-  "enforceAvailableModels": true
+  "enforceAvailableModels": true,
+  "autoCompactWindow": 230000
 }
