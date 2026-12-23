@@ -312,12 +312,12 @@ class Repo:
         self.commit(files)
         self.git("checkout", "-q", "feat")
 
-    def judge(self, extra="", word="APPROVE", mode="--review"):
+    def judge(self, extra="", word="APPROVE", **env):
         head, main = self.git("rev-parse", "feat"), self.git("rev-parse", "main")
         self.github.pull["head"]["sha"] = head
         self.github["commits/main"] = {"sha": main}
         self.github["issues/7/comments"] = [review(word, sha=self.reviewed, extra=extra)]
-        return self.github(mode, "o/r", "7", MERGE_PR_GIT_URL=f"file://{self.folder}")
+        return self.github("--review", "o/r", "7", MERGE_PR_GIT_URL=f"file://{self.folder}", **env)
 
 
 @pytest.fixture
@@ -399,11 +399,30 @@ def test_a_listed_fix_does_not_cover_a_rename_or_removal(repo):
 
 @pytest.mark.parametrize("extra, words", [
     ("> FIX: src/b.rs: quoted", "changed since"), ("```\nFIX: src/b.rs: fenced\n```", "changed since"),
+    ("````\n```\nFIX: src/b.rs: nested\n```\nFIX: src/b.rs: nested\n````", "changed since"),
+    ("1. FIX: src/b.rs: numbered", "cannot read this line"), ("+ FIX: src/b.rs: plus", "cannot read this line"),
+    ("### FIX: src/b.rs: heading", "cannot read this line"), ("**Fix**: src/b.rs: bold", "cannot read this line"),
+    ("FIX: src/b.rs: skip less\nGUARD: src/b.rs: the test cannot run here", "both a FIX and a GUARD"),
     ("FIX:\nsrc/b.rs:\nsplit", "cannot read this line"), ("FIX: .github/workflows/ci.yml: faster", "cannot cover a guard"),
 ])
 def test_fix_lines_that_grant_nothing(repo, extra, words):
     repo.commit({"src/b.rs": "c\n"})
     assert repo.judge(extra) == 1 and words in repo.github.out
+
+
+def test_it_leaves_the_callers_repository_alone(repo, tmp_path):
+    mine = tmp_path / "mine"
+    subprocess.run(["git", "init", "-q", str(mine)], check=True)
+    before = (mine / ".git/config").read_text()
+    repo.commit({"src/b.rs": "c\n"})
+    assert repo.judge(GIT_DIR=str(mine / ".git")) == 1 and "changed since: src/b.rs" in repo.github.out
+    assert (mine / ".git/config").read_text() == before
+
+
+def test_a_file_name_that_is_not_utf8_is_named_not_a_crash(repo):
+    (repo.folder / os.fsdecode(b"bad\xff.rs")).write_text("x")
+    repo.commit({})
+    assert repo.judge() == 1 and "changed since: bad\\xff.rs" in repo.github.out
 
 
 def test_a_refusal_is_never_carried_over(repo):

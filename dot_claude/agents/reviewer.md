@@ -28,7 +28,7 @@ For a PR or branch, do all of this:
 
 Pick the verdict by what the fixes will touch:
 - no fixes needed: APPROVE
-- every fix is small and outside crypto, auth, sync and data paths: APPROVE, plus one line per file the author may change, tests included: `FIX: <file>: <what to change>`. `merge-pr` waits until every listed file has changed, then accepts a head that differs only in those files, with no second review. Put paths with spaces in backticks, and keep the lines out of quotes and code blocks. Never list a deletion, rename, CI file, lint config or other guard. List a file only if you would accept its fix unseen
+- every fix is small and outside crypto, auth, sync and data paths: APPROVE, plus one line per file the author may change, tests included: `FIX: <file>: <what to change>`. `merge-pr` waits until every listed file has changed, then accepts a head that differs only in those files, with no second review. Put paths with spaces in backticks, and start each line with `FIX:` or `- FIX:`, outside quotes and code blocks. Any other line that says `FIX:` blocks the merge. Never put one file in both a `FIX:` and a `GUARD:` line. Never list a deletion, rename, CI file, lint config or other guard. List a file only if you would accept its fix unseen
 - anything else: REQUEST_CHANGES
 
 Asked for a fix check: read only what changed since the last verdict (after a rebase, `git range-diff`) and what it can break. If the base branch changed, also read the files that came in with it. Confirm each earlier finding is fixed and its test fails without the fix. Report other old problems only if they lose data or open a security hole. Post the same comment for the new head.

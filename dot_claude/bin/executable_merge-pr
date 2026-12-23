@@ -269,9 +269,9 @@ def cache_folder():
 
 def git(folder, *args, ok=(0,)):
     command = ["git", "-C", str(folder), "-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential", *args]
-    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")} | {"GIT_TERMINAL_PROMPT": "0"}  # GIT_DIR would point at the caller's repo
     try:
-        done = subprocess.run(command, capture_output=True, text=True, timeout=float(os.environ.get("MERGE_PR_GIT_TIMEOUT", "120")), env=env)
+        done = subprocess.run(command, capture_output=True, encoding="utf-8", errors="backslashreplace", timeout=float(os.environ.get("MERGE_PR_GIT_TIMEOUT", "120")), env=env)
     except subprocess.TimeoutExpired:
         raise ApiError(f"git {args[0]}", "no answer in time") from None
     if done.returncode not in ok:
@@ -287,10 +287,11 @@ def changed_since(repo, pull, sha):
     head = pull["head"]["sha"]
     folder = cache_folder() / (repo.replace("/", "__") + ".git")
     url = os.environ.get("MERGE_PR_GIT_URL") or f"https://github.com/{repo}.git"
-    if not (folder / "HEAD").exists():
+    with open(folder.with_suffix(".setup"), "w") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)  # two first runs at once
         git(folder.parent, "init", "-q", "--bare", folder.name)
-    for key, value in {"remote.origin.url": url, "remote.origin.promisor": "true", "remote.origin.partialclonefilter": "blob:none"}.items():
-        git(folder, "config", key, value)
+        for key, value in {"remote.origin.url": url, "remote.origin.promisor": "true", "remote.origin.partialclonefilter": "blob:none"}.items():
+            git(folder, "config", key, value)
     fetch = ["fetch", "-q", "--no-tags", "--no-write-fetch-head", "--filter=blob:none", "origin"]
     # a merged pull request is in its base branch by now, so use the base it merged into
     base = pull["base"]["sha"] if pull["merged_at"] else api(f"repos/{repo}/commits/{pull['base']['ref']}")["sha"]
@@ -338,6 +339,8 @@ def review_state(repo, pull, verdict):
         return f"cannot read this line of the review: {unread[0][:100]} (write 'FIX: `<file>`: <what>')", None
     if guards := sorted(path for path in fixes if GUARDS.search(path)):
         return f"a FIX line cannot cover a guard, it needs a new check: {', '.join(guards)}", None
+    if both := sorted(fixes & explained(body)):
+        return f"a file cannot have both a FIX and a GUARD line, it needs a new check: {', '.join(both)}", None
     if sha == head:
         return (f"approved, but the listed fixes are not made: {', '.join(sorted(fixes))}" if fixes else None), None
     changes = changed_since(repo, pull, sha)
@@ -491,11 +494,15 @@ def weaker_files(files):
 
 def own_words(body):
     """The review without quotes and fenced blocks: those repeat what someone else wrote."""
-    lines, fenced = [], False
+    lines, fence = [], ""
     for line in (body or "").splitlines():
-        if re.match(r"\s*(```|~~~)", line):
-            fenced = not fenced
-        elif not fenced and not re.match(r"\s*>", line):
+        mark = re.match(r"\s*(`{3,}|~{3,})(.*)$", line)
+        if fence:  # only a bare mark of the same kind, at least as long, ends a block
+            if mark and mark[1].startswith(fence) and not mark[2].strip():
+                fence = ""
+        elif mark:
+            fence = mark[1]
+        elif not re.match(r"\s*>", line):
             lines.append(line)
     return lines
 
@@ -507,10 +514,10 @@ def explained(body):
 
 
 def fix_lines(body):
-    """(files the author may change, lines that look like one but cannot be read)."""
+    """(files the author may change, lines that mention `FIX:` but cannot be read: never skip one silently)."""
     fixes, unread = set(), []
     for line in own_words(body):
-        if re.match(r"[\s*-]*FIX:", line):
+        if re.search(r"\bFIX\b\W*:", line, re.I):
             match = re.match(r"[\s*-]*FIX:\s*(?:`([^`]+)`|([^`:\s]+))\s*:\s*\S", line)
             fixes.add(match[1] or match[2]) if match else unread.append(line.strip())
     return fixes, unread
