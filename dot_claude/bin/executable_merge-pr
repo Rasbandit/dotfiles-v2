@@ -3,6 +3,7 @@
 
   merge-pr OWNER/REPO N [--method squash|rebase|merge] [--main-red-ok "why"] [--timeout MIN]
   merge-pr --check OWNER/REPO N     say what would stop the merge; change nothing, do not wait
+  merge-pr --review OWNER/REPO N    say only whether the review still covers the head; change nothing
   merge-pr --audit OWNER/REPO [--limit 20]   repeat the checks on recent merges
 
 Exit: 0 merged or clean, 1 refused or violations found, 2 usage or GitHub error, 3 timed out.
@@ -260,13 +261,52 @@ def is_release_pr(pull):
     return pull["user"]["type"] == "Bot" and pull["head"]["ref"].startswith("release-please--")
 
 
-def review_problem(pull, verdict):
+def own_changes(files):
+    """What a pull request itself changes: {path: change}. Line numbers are left out, since a newer base moves them."""
+    changes = {}
+    for f in files:
+        patch = f.get("patch")
+        content = re.sub(r"^@@ .*$", "@@", patch, flags=re.M) if patch else (f.get("sha"), f.get("changes"))
+        changes[f["filename"]] = (f["status"], f.get("previous_filename"), content)
+    return changes
+
+
+def changed_since(repo, pull, sha, files):
+    """Files the pull request changes in another way than at the reviewed commit; None if GitHub cannot say."""
+    base = pull["base"]["sha"] if pull["merged_at"] else pull["base"]["ref"]  # a merged one is in its base branch by now
+    try:
+        reviewed = api(f"repos/{repo}/compare/{base}...{sha}")["files"]
+    except ApiError as error:
+        if error.status in (404, 422):
+            return None
+        raise
+    if max(len(reviewed), len(files)) >= 300:  # a comparison lists no more than that
+        return None
+    then, now = own_changes(reviewed), own_changes(files)
+    return sorted(path for path in then.keys() | now.keys() if then.get(path) != now.get(path))
+
+
+def review_state(repo, pull, verdict, files):
+    """(problem, note): an approval holds for the commit it names, and for a later head that differs
+    only by a newer base or in files the reviewer listed as `FIX: <file>: <what>`."""
     head = pull["head"]["sha"]
     if is_release_pr(pull):
-        return None
+        return None, None
     if not verdict:
-        return "no ADVERSARIAL REVIEW comment"
-    word, sha, _ = verdict
+        return "no ADVERSARIAL REVIEW comment", None
+    word, sha, body = verdict
+    if word == "APPROVE" and len(sha) == 40 and sha != head:
+        changed = changed_since(repo, pull, sha, files)
+        if changed is not None:
+            left = [path for path in changed if path not in listed("FIX", body)]
+            if not left:
+                fixes = f", with the reviewer's listed fixes: {', '.join(changed)}" if changed else ", the changes are the same"
+                return None, f"the approval of {sha[:8]} still stands{fixes}"
+            return f"latest review names {sha}, the head is {head}; changed since: {', '.join(left)}", None
+    return review_problem(word, sha, head), None
+
+
+def review_problem(word, sha, head):
     if not word:
         return "latest review cannot be read: its first line must be 'ADVERSARIAL REVIEW: APPROVE @ <sha>', or REQUEST_CHANGES"
     if sha != head:
@@ -404,9 +444,9 @@ def weaker_files(files):
     return {path: "; ".join(whats[:3]) + (f"; and {len(whats) - 3} more" if len(whats) > 3 else "") for path, whats in by_file.items()}
 
 
-def explained(body):
-    """Files the review explains: `GUARD: <file>: <reason>`."""
-    lines = re.findall(r"^[\s>*-]*GUARD:\s*`?([^`:\s]+)`?\s*:\s*(.+)$", body or "", re.M)
+def listed(word, body):
+    """Files the review names in lines like `GUARD: <file>: <reason>`."""
+    lines = re.findall(rf"^[\s>*-]*{word}:\s*`?([^`:\s]+)`?\s*:\s*(.+)$", body or "", re.M)
     return {path for path, reason in lines if len(reason.strip()) >= MIN_REASON}
 
 
@@ -445,9 +485,10 @@ def judge(repo, number, rules, main_red_ok=None):
     if value := skip_variable(repo):
         problems.append(f"the repository variable {SKIP_VARIABLE} turns gates off: {value}")
     verdict = latest_verdict(pages(f"repos/{repo}/issues/{number}/comments"))
-    if problem := review_problem(pull, verdict):
-        problems.append(problem)
-    reasons = explained(verdict[2] if verdict else "")
+    problem, note = review_state(repo, pull, verdict, files)
+    problems += [problem] if problem else []
+    notes += [note] if note else []
+    reasons = listed("GUARD", verdict[2] if verdict else "")
     for path, what in weaker_files(files).items():
         if path in reasons:
             notes.append(f"weaker guard, explained by the reviewer: {path} {what}")
@@ -468,6 +509,14 @@ def judge(repo, number, rules, main_red_ok=None):
         elif red:
             problems.append(f"{base} is red: {', '.join(red)} (if this fixes it: --main-red-ok \"why\")")
     return pull, problems, waiting, notes
+
+
+def check_review(repo, number):
+    pull = api(f"repos/{repo}/pulls/{number}")
+    verdict = latest_verdict(pages(f"repos/{repo}/issues/{number}/comments"))
+    problem, note = review_state(repo, pull, verdict, pages(f"repos/{repo}/pulls/{number}/files"))
+    print(problem or note or "the review names the head")
+    return 1 if problem else 0
 
 
 def show(title, lines):
@@ -559,14 +608,14 @@ def audit_pull(repo, pull, rules):
         bad.append(f"expected checks did not run: {', '.join(missing)}")
     comments = pages(f"repos/{repo}/issues/{pull['number']}/comments")
     verdict = latest_verdict(comments, before=merged_at)
-    if problem := review_problem(pull, verdict):
-        bad.append(problem)
-    reasons = explained(verdict[2] if verdict else "")
+    problem, carried = review_state(repo, pull, verdict, files)
+    bad += [problem] if problem else []
+    reasons = listed("GUARD", verdict[2] if verdict else "")
     weaker = [f"weaker guard: {path} {what}" for path, what in weaker_files(files).items() if path not in reasons]
     if merged_at >= rules.get("guard_lines_from", "9999"):
         bad += weaker
         weaker = []
-    notes = weaker + [c["body"].replace("\n\n", ": ")[:200] for c in comments if c["body"].startswith("MERGE OVERRIDE:")]
+    notes = weaker + ([carried] if carried else []) + [c["body"].replace("\n\n", ": ")[:200] for c in comments if c["body"].startswith("MERGE OVERRIDE:")]
     return bad, notes
 
 
@@ -601,6 +650,7 @@ def main():
     parser.add_argument("repo", help="OWNER/REPO")
     parser.add_argument("number", nargs="?", type=int)
     parser.add_argument("--check", action="store_true", help="report only")
+    parser.add_argument("--review", action="store_true", help="check only whether the review covers the head")
     parser.add_argument("--audit", action="store_true", help="check recent merges")
     parser.add_argument("--limit", type=int, default=20, help="merges to audit")
     parser.add_argument("--method", choices=["squash", "rebase", "merge"], default="squash")
@@ -614,6 +664,8 @@ def main():
     rules = json.loads(RULES.read_text())
     try:
         repo = api(f"repos/{args.repo}")["full_name"]  # a moved repo answers to its old name too
+        if args.review:
+            return check_review(repo, args.number)
         return audit(repo, rules, args.limit) if args.audit else merge(repo, args.number, rules, args)
     except ApiError as error:
         print(f"GitHub said no, nothing merged by this call: {error}", file=sys.stderr)

@@ -273,6 +273,67 @@ def test_refuses_without_a_current_approval(github, comments, words):
     github.refuses(words)
 
 
+def reviewed_before(github, then, now, extra="", word="APPROVE"):
+    """The review names OLD, whose own changes were `then`; the head's are `now`."""
+    github["issues/7/comments"] = [review(word, sha=OLD, extra=extra)]
+    github[f"compare/main...{OLD}"] = {"files": then}
+    github["pulls/7/files"] = now
+
+
+def test_an_approval_survives_a_clean_rebase(github):
+    reviewed_before(github, [changed(patch="@@ -1,2 +1,3 @@ fn a\n x\n+let a = 1;")], [changed(patch="@@ -9,2 +9,3 @@ fn b\n x\n+let a = 1;")])
+    assert github() == 0, github.out
+    assert f"approval of {OLD[:8]} still stands" in github.out
+
+
+@pytest.mark.parametrize("now", [
+    [changed(patch="@@\n+let a = 2;")], [changed(patch="@@\n+ let a = 1;")], [changed(), changed("src/b.rs")], [changed(status="removed")],
+    [changed(status="renamed", previous_filename="src/z.rs")], [],
+])
+def test_an_approval_does_not_survive_other_changes(github, now):
+    reviewed_before(github, [changed()], now)
+    github.refuses("latest review names " + OLD)
+
+
+def test_a_file_without_a_patch_must_be_the_same_blob(github):
+    big = changed("logo.png", patch=None, sha="1" * 40)
+    reviewed_before(github, [big], [{**big, "sha": "2" * 40}])
+    github.refuses("changed since: logo.png")
+    reviewed_before(github, [big], [big])
+    assert github() == 0
+
+
+def test_the_author_may_change_only_the_files_the_reviewer_listed(github):
+    fixed = [changed(patch="@@\n+let a = 2;"), changed("tests/a.rs")]
+    reviewed_before(github, [changed()], fixed, "FIX: src/a.rs: a is off by one\n- FIX: `tests/a.rs`: add a test for it")
+    assert github() == 0, github.out
+    assert "listed fixes: src/a.rs, tests/a.rs" in github.out
+    reviewed_before(github, [changed()], fixed, "FIX: src/a.rs: a is off by one")
+    github.home.joinpath("calls").unlink()
+    github.refuses("changed since: tests/a.rs")
+
+
+def test_a_refusal_is_never_carried_over(github):
+    reviewed_before(github, [changed()], [changed()], "FIX: src/a.rs: a is off by one", "REQUEST_CHANGES")
+    github.refuses("latest review")
+
+
+def test_a_reviewed_commit_github_cannot_compare_is_no_approval(github):
+    reviewed_before(github, [changed()], [changed()])
+    del github.state[f"GET {R}/compare/main...{OLD}"]
+    github.refuses("latest review names " + OLD)
+    reviewed_before(github, [changed(f"f{n}") for n in range(300)], [changed(f"f{n}") for n in range(300)])
+    github.refuses("latest review names " + OLD)
+
+
+def test_review_mode_answers_for_the_review_alone(github):
+    github[f"commits/{HEAD}/check-runs"] = checks(run("test", "failure"))
+    assert github("--review", "o/r", "7") == 0, github.out
+    reviewed_before(github, [changed()], [changed(patch="@@\n+let a = 2;")])
+    assert github("--review", "o/r", "7") == 1 and "changed since: src/a.rs" in github.out
+    assert github.writes() == []
+
+
 @pytest.mark.parametrize("first_line", [f"**ADVERSARIAL REVIEW: APPROVE @ {HEAD}**", f"ADVERSARIAL REVIEW: APPROVE @ `{HEAD}`"])
 def test_reads_a_marked_up_verdict(github, first_line):
     github["issues/7/comments"] = [review("REQUEST_CHANGES"), {**review(id=2), "body": first_line}]
@@ -529,6 +590,13 @@ def test_audit_judges_old_merges_by_the_rules_of_their_day(merged):
     assert merged("--audit", "o/r") == 0 and "note: weaker guard: lints.toml" in merged.out
     merged.rules["guard_lines_from"] = "2026-01-15T00:00:00Z"
     assert merged("--audit", "o/r") == 1
+
+
+def test_audit_accepts_an_approval_that_survived_a_rebase(merged):
+    merged.pull["base"]["sha"] = "e" * 40  # main holds the merge by now, so compare with the base it merged into
+    merged["issues/7/comments"] = [review(sha=OLD)]
+    merged[f"compare/{'e' * 40}...{OLD}"] = {"files": [changed()]}
+    assert merged("--audit", "o/r") == 0, merged.out
 
 
 def test_audit_shows_overrides(merged):
