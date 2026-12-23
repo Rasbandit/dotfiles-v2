@@ -59,6 +59,8 @@ class GitHub:
             **{f"GET {R}/actions/runs?head_sha={sha}": workflows() for sha in (HEAD, OLD, MAIN)},
             f"GET {R}/commits/{HEAD}/status": {"total_count": 0, "state": "pending"},
             f"GET {R}/issues/7/comments": [review()],
+            f"GET {R}/issues/7/events": [],
+            f"GET {R}/commits/main": {"sha": MAIN},
             f"GET {R}/commits?sha=main": [{"sha": MAIN, "commit": {"message": "feat: x"}}],
             f"GET {R}/commits/{MAIN}/check-runs": checks(run("test")),
             f"PUT {R}/pulls/7/merge": {"merged": True, "sha": "d" * 40},
@@ -81,8 +83,12 @@ class GitHub:
         gh.parent.mkdir(exist_ok=True)
         gh.write_text(FAKE_GH)
         gh.chmod(0o755)
+        empty = self.home / "empty.git"  # a remote that knows none of the made-up commits
+        if "MERGE_PR_GIT_URL" not in more and not empty.exists():
+            subprocess.run(["git", "init", "-q", "--bare", str(empty)], check=True)
+            subprocess.run(["git", "-C", str(empty), "config", "uploadpack.allowAnySHA1InWant", "true"], check=True)
         env = {**os.environ, "PATH": f"{gh.parent}:{os.environ['PATH']}", "FAKE_GH": str(self.home), "MERGE_PR_POLL": "0.05",
-               "MERGE_RULES": str(self.home / "rules.json"), "XDG_CACHE_HOME": str(self.home / "cache"), **more}
+               "MERGE_PR_GIT_URL": f"file://{empty}", "MERGE_RULES": str(self.home / "rules.json"), "XDG_CACHE_HOME": str(self.home / "cache"), **more}
         return subprocess.Popen([sys.executable, str(SCRIPT), *(args or ("o/r", "7"))], env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 
     def writes(self):
@@ -273,65 +279,157 @@ def test_refuses_without_a_current_approval(github, comments, words):
     github.refuses(words)
 
 
-def reviewed_before(github, then, now, extra="", word="APPROVE"):
-    """The review names OLD, whose own changes were `then`; the head's are `now`."""
-    github["issues/7/comments"] = [review(word, sha=OLD, extra=extra)]
-    github[f"compare/main...{OLD}"] = {"files": then}
-    github["pulls/7/files"] = now
+BIG = "".join(f"line {n}\n" for n in range(60))
 
 
-def test_an_approval_survives_a_clean_rebase(github):
-    reviewed_before(github, [changed(patch="@@ -1,2 +1,3 @@ fn a\n x\n+let a = 1;")], [changed(patch="@@ -9,2 +9,3 @@ fn b\n x\n+let a = 1;")])
-    assert github() == 0, github.out
-    assert f"approval of {OLD[:8]} still stands" in github.out
+class Repo:
+    """A real repository behind o/r#7: `main` moves on after the review, the head is what the test makes of it."""
+
+    def __init__(self, github, folder):
+        self.github, self.folder = github, folder
+        folder.mkdir()
+        self.git("init", "-q", "-b", "main")
+        self.git("config", "uploadpack.allowAnySHA1InWant", "true")
+        self.git("config", "uploadpack.allowFilter", "true")
+        self.commit({"src/a.rs": BIG, "src/auth.rs": BIG, "run.sh": "x\n"})
+        self.git("checkout", "-q", "-b", "feat")
+        self.reviewed = self.commit({"src/a.rs": BIG.replace("line 30\n", "line 30\nnew\n"), "src/b.rs": "b\n"})
+
+    def git(self, *args):
+        config = ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"]
+        return subprocess.run(["git", "-C", str(self.folder), *config, *args], check=True, capture_output=True, text=True).stdout.strip()
+
+    def commit(self, files):
+        for path, text in files.items():
+            (self.folder / path).parent.mkdir(exist_ok=True)
+            (self.folder / path).write_text(text)
+        self.git("add", "-A")
+        self.git("commit", "-qm", "x")
+        return self.git("rev-parse", "HEAD")
+
+    def move_main(self, files):
+        self.git("checkout", "-q", "main")
+        self.commit(files)
+        self.git("checkout", "-q", "feat")
+
+    def judge(self, extra="", word="APPROVE", mode="--review"):
+        head, main = self.git("rev-parse", "feat"), self.git("rev-parse", "main")
+        self.github.pull["head"]["sha"] = head
+        self.github["commits/main"] = {"sha": main}
+        self.github["issues/7/comments"] = [review(word, sha=self.reviewed, extra=extra)]
+        return self.github(mode, "o/r", "7", MERGE_PR_GIT_URL=f"file://{self.folder}")
 
 
-@pytest.mark.parametrize("now", [
-    [changed(patch="@@\n+let a = 2;")], [changed(patch="@@\n+ let a = 1;")], [changed(), changed("src/b.rs")], [changed(status="removed")],
-    [changed(status="renamed", previous_filename="src/z.rs")], [],
+@pytest.fixture
+def repo(github, tmp_path):
+    return Repo(github, tmp_path / "remote")
+
+
+@pytest.mark.parametrize("how", ["rebase", "merge"])
+def test_an_approval_survives_a_newer_base(repo, how):
+    repo.move_main({"src/a.rs": "first\n" + BIG, "src/c.rs": "c\n"})  # moves the reviewed lines down
+    repo.git(how, "-q", "main")
+    assert repo.judge() == 0, repo.github.out
+    assert "still stands, the changes are the same" in repo.github.out
+
+
+def hunk_elsewhere(repo):
+    repo.commit({"src/a.rs": BIG.replace("line 40\n", "line 40\nnew\n")})
+
+
+def script_mode(repo):
+    (repo.folder / "run.sh").chmod(0o755)
+    repo.commit({})
+
+
+def symlink(repo):
+    (repo.folder / "src/b.rs").unlink()
+    (repo.folder / "src/b.rs").symlink_to("auth.rs")
+    repo.commit({})
+
+
+def evil_merge(repo):
+    repo.move_main({"src/c.rs": "c\n"})
+    repo.git("merge", "-q", "--no-commit", "main")
+    repo.commit({"src/auth.rs": "open\n"})
+
+
+@pytest.mark.parametrize("change, path", [
+    (hunk_elsewhere, "src/a.rs"), (script_mode, "run.sh"), (symlink, "src/b.rs"), (evil_merge, "src/auth.rs"),
+    (lambda repo: repo.commit({"new file.rs": "x\n"}), "new file.rs"),
 ])
-def test_an_approval_does_not_survive_other_changes(github, now):
-    reviewed_before(github, [changed()], now)
-    github.refuses("latest review names " + OLD)
+def test_an_approval_does_not_survive_other_changes(repo, change, path):
+    change(repo)
+    assert repo.judge() == 1 and f"changed since: {path}" in repo.github.out
 
 
-def test_a_file_without_a_patch_must_be_the_same_blob(github):
-    big = changed("logo.png", patch=None, sha="1" * 40)
-    reviewed_before(github, [big], [{**big, "sha": "2" * 40}])
-    github.refuses("changed since: logo.png")
-    reviewed_before(github, [big], [big])
-    assert github() == 0
+def test_a_conflict_with_main_needs_a_new_check(repo):
+    repo.move_main({"src/b.rs": "main\n"})
+    repo.git("reset", "-q", "--hard", "main")
+    repo.commit({"src/b.rs": "both\n"})
+    assert repo.judge() == 1 and "cannot redo that merge" in repo.github.out
 
 
-def test_the_author_may_change_only_the_files_the_reviewer_listed(github):
-    fixed = [changed(patch="@@\n+let a = 2;"), changed("tests/a.rs")]
-    reviewed_before(github, [changed()], fixed, "FIX: src/a.rs: a is off by one\n- FIX: `tests/a.rs`: add a test for it")
-    assert github() == 0, github.out
-    assert "listed fixes: src/a.rs, tests/a.rs" in github.out
-    reviewed_before(github, [changed()], fixed, "FIX: src/a.rs: a is off by one")
-    github.home.joinpath("calls").unlink()
-    github.refuses("changed since: tests/a.rs")
+def test_a_reviewed_commit_that_is_gone_is_no_approval(repo):
+    repo.reviewed = "9" * 40
+    assert repo.judge() == 1 and "cannot redo that merge" in repo.github.out
 
 
-def test_a_refusal_is_never_carried_over(github):
-    reviewed_before(github, [changed()], [changed()], "FIX: src/a.rs: a is off by one", "REQUEST_CHANGES")
-    github.refuses("latest review")
+def test_the_author_may_change_only_the_files_the_reviewer_listed(repo):
+    fixes = "FIX: src/b.rs: off by one\n- FIX: `tests/b two.rs`: typo"
+    assert repo.judge(fixes) == 1 and "fixes are not made: src/b.rs, tests/b two.rs" in repo.github.out
+    repo.commit({"src/b.rs": "c\n"})
+    assert repo.judge(fixes) == 1 and "fixes are not made: tests/b two.rs" in repo.github.out
+    repo.commit({"tests/b two.rs": "t\n"})
+    assert repo.judge(fixes) == 0, repo.github.out
+    assert repo.judge() == 1 and "changed since" in repo.github.out
+    repo.commit({"src/c.rs": "c\n"})
+    assert repo.judge(fixes) == 1 and "changed since: src/c.rs" in repo.github.out
 
 
-def test_a_reviewed_commit_github_cannot_compare_is_no_approval(github):
-    reviewed_before(github, [changed()], [changed()])
-    del github.state[f"GET {R}/compare/main...{OLD}"]
-    github.refuses("latest review names " + OLD)
-    reviewed_before(github, [changed(f"f{n}") for n in range(300)], [changed(f"f{n}") for n in range(300)])
-    github.refuses("latest review names " + OLD)
+def test_a_listed_fix_does_not_cover_a_rename_or_removal(repo):
+    repo.git("mv", "src/auth.rs", "tests.rs")
+    repo.commit({})
+    assert repo.judge("FIX: tests.rs: add a test") == 1 and "changed since: src/auth.rs" in repo.github.out
+    repo.git("reset", "-q", "--hard", "HEAD~1")
+    repo.git("rm", "-q", "src/b.rs")
+    repo.commit({})
+    assert repo.judge("FIX: src/b.rs: off by one") == 1 and "changed since: src/b.rs" in repo.github.out
 
 
-def test_review_mode_answers_for_the_review_alone(github):
+@pytest.mark.parametrize("extra, words", [
+    ("> FIX: src/b.rs: quoted", "changed since"), ("```\nFIX: src/b.rs: fenced\n```", "changed since"),
+    ("FIX:\nsrc/b.rs:\nsplit", "cannot read this line"), ("FIX: .github/workflows/ci.yml: faster", "cannot cover a guard"),
+])
+def test_fix_lines_that_grant_nothing(repo, extra, words):
+    repo.commit({"src/b.rs": "c\n"})
+    assert repo.judge(extra) == 1 and words in repo.github.out
+
+
+def test_a_refusal_is_never_carried_over(repo):
+    repo.commit({"src/b.rs": "c\n"})
+    assert repo.judge("FIX: src/b.rs: off by one", "REQUEST_CHANGES") == 1
+
+
+def test_a_changed_base_branch_needs_a_new_check(github):
+    event = {"event": "base_ref_changed", "created_at": "2025-12-31T00:00:00Z"}
+    github["issues/7/events"] = [event]
+    assert github("--review", "o/r", "7") == 0
+    github["issues/7/events"] = [{**event, "created_at": "2026-01-02T00:00:00Z"}]
+    github.refuses("base branch changed")
+
+
+def test_review_mode_leaves_ci_out_but_not_weaker_guards(github):
     github[f"commits/{HEAD}/check-runs"] = checks(run("test", "failure"))
     assert github("--review", "o/r", "7") == 0, github.out
-    reviewed_before(github, [changed()], [changed(patch="@@\n+let a = 2;")])
-    assert github("--review", "o/r", "7") == 1 and "changed since: src/a.rs" in github.out
+    github["pulls/7/files"] = [changed("lints.toml", "@@\n+clippy.a = \"allow\"")]
+    assert github("--review", "o/r", "7") == 1 and "weaker guard: lints.toml" in github.out
     assert github.writes() == []
+
+
+def test_review_mode_says_when_it_could_not_find_out(github):
+    github["issues/7/events"] = {"error": "HTTP 502"}
+    assert github("--review", "o/r", "7") == 2
 
 
 @pytest.mark.parametrize("first_line", [f"**ADVERSARIAL REVIEW: APPROVE @ {HEAD}**", f"ADVERSARIAL REVIEW: APPROVE @ `{HEAD}`"])
@@ -592,11 +690,19 @@ def test_audit_judges_old_merges_by_the_rules_of_their_day(merged):
     assert merged("--audit", "o/r") == 1
 
 
-def test_audit_accepts_an_approval_that_survived_a_rebase(merged):
-    merged.pull["base"]["sha"] = "e" * 40  # main holds the merge by now, so compare with the base it merged into
-    merged["issues/7/comments"] = [review(sha=OLD)]
-    merged[f"compare/{'e' * 40}...{OLD}"] = {"files": [changed()]}
-    assert merged("--audit", "o/r") == 0, merged.out
+def test_audit_accepts_an_approval_that_survived_a_rebase(merged, repo):
+    base = repo.git("rev-parse", "main")
+    repo.move_main({"src/c.rs": "c\n"})
+    repo.git("rebase", "-q", "main")
+    merged.pull["base"]["sha"] = repo.git("rev-parse", "main")
+    head = merged.pull["head"]["sha"] = repo.git("rev-parse", "feat")
+    repo.git("branch", "-f", "main", "feat")  # main holds the pull request by now
+    merged["issues/7/comments"] = [review(sha=repo.reviewed)]
+    merged[f"commits/{head}/check-runs"] = checks(run("test"))
+    merged[f"actions/runs?head_sha={head}"] = workflows()
+    merged[f"commits/{head}/status"] = {"total_count": 0, "state": "pending"}
+    url = f"file://{repo.folder}"
+    assert base != merged.pull["base"]["sha"] and merged("--audit", "o/r", MERGE_PR_GIT_URL=url) == 0, merged.out
 
 
 def test_audit_shows_overrides(merged):
