@@ -3,9 +3,10 @@
 
   merge-pr OWNER/REPO N [--method squash|rebase|merge] [--main-red-ok "why"] [--timeout MIN]
   merge-pr --check OWNER/REPO N     say what would stop the merge; change nothing, do not wait
+  merge-pr --review OWNER/REPO N    say only whether the review still covers the head; change nothing
   merge-pr --audit OWNER/REPO [--limit 20]   repeat the checks on recent merges
 
-Exit: 0 merged or clean, 1 refused or violations found, 2 usage or GitHub error, 3 timed out.
+Exit: 0 merged, clean or covered, 1 refused, not covered or violations found, 2 usage or GitHub error, 3 timed out.
 Rules per repo: ../merge-rules.json. REST only, since the GraphQL allowance runs out.
 """
 import argparse
@@ -250,9 +251,9 @@ def latest_verdict(comments, before=None):
         if comment.get("author_association") not in TRUSTED or (before and comment["created_at"] > before):
             continue
         if match := VERDICT.match(comment["body"]):
-            found = (match[1], match[2].lower(), comment["body"])
+            found = (match[1], match[2].lower(), comment["body"], comment["created_at"])
         elif REVIEW.match(comment["body"]):
-            found = (None, "", comment["body"])
+            found = (None, "", comment["body"], comment["created_at"])
     return found
 
 
@@ -260,13 +261,100 @@ def is_release_pr(pull):
     return pull["user"]["type"] == "Bot" and pull["head"]["ref"].startswith("release-please--")
 
 
-def review_problem(pull, verdict):
+def cache_folder():
+    folder = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "merge-pr"
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder
+
+
+def git(folder, *args, ok=(0,)):
+    command = ["git", "-C", str(folder), "-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential", *args]
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")} | {"GIT_TERMINAL_PROMPT": "0"}  # GIT_DIR would point at the caller's repo
+    try:
+        done = subprocess.run(command, capture_output=True, encoding="utf-8", errors="backslashreplace", timeout=float(os.environ.get("MERGE_PR_GIT_TIMEOUT", "120")), env=env)
+    except subprocess.TimeoutExpired:
+        raise ApiError(f"git {args[0]}", "no answer in time") from None
+    if done.returncode not in ok:
+        raise ApiError(f"git {args[0]}", done.stderr)
+    return done
+
+
+def changed_since(repo, pull, sha):
+    """[(path, may a listed fix do this)] where the head is not simply the reviewed commit merged with the base.
+
+    git repeats that merge and compares whole trees, so a moved hunk, a file mode or a rename shows up too.
+    None: the merge conflicts, or GitHub no longer has the reviewed commit."""
+    head = pull["head"]["sha"]
+    folder = cache_folder() / (repo.replace("/", "__") + ".git")
+    url = os.environ.get("MERGE_PR_GIT_URL") or f"https://github.com/{repo}.git"
+    with open(folder.with_suffix(".setup"), "w") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)  # two first runs at once
+        git(folder.parent, "init", "-q", "--bare", folder.name)
+        for key, value in {"remote.origin.url": url, "remote.origin.promisor": "true", "remote.origin.partialclonefilter": "blob:none"}.items():
+            git(folder, "config", key, value)
+    fetch = ["fetch", "-q", "--no-tags", "--no-write-fetch-head", "--filter=blob:none", "origin"]
+    # a merged pull request is in its base branch by now, so use the base it merged into
+    base = pull["base"]["sha"] if pull["merged_at"] else api(f"repos/{repo}/commits/{pull['base']['ref']}")["sha"]
+    try:
+        git(folder, *fetch, sha)
+    except ApiError as error:
+        if "not our ref" in str(error):
+            return None
+        raise
+    git(folder, *fetch, head, base)
+    fork = git(folder, "merge-base", head, base).stdout.strip()
+    merged = git(folder, "merge-tree", "--write-tree", sha, fork, ok=(0, 1))
+    if merged.returncode:
+        return None
+    raw = git(folder, "diff-tree", "-r", "-z", "--no-renames", merged.stdout.split()[0], f"{head}^{{tree}}").stdout.split("\0")
+    changes = []
+    for info, path in zip(raw[::2], raw[1::2]):
+        old_mode, new_mode, _, _, status = info.lstrip(":").split()
+        plain = (status == "M" and old_mode == new_mode) or (status == "A" and new_mode == "100644")
+        changes.append((path, plain))
+    return changes
+
+
+def base_moved(repo, pull, since):
+    """The base branch was switched after the review, so the pull request may now hold files nobody reviewed."""
+    events = pages(f"repos/{repo}/issues/{pull['number']}/events")
+    return any(e["event"] in ("base_ref_changed", "automatic_base_change_succeeded") and e["created_at"] >= since for e in events)
+
+
+def review_state(repo, pull, verdict):
+    """(problem, note): an approval holds for the commit it names, and for a later head that differs only
+    by a newer base or in files the reviewer listed as `FIX: <file>: <what>`. Every listed fix must be made."""
     head = pull["head"]["sha"]
     if is_release_pr(pull):
-        return None
+        return None, None
     if not verdict:
-        return "no ADVERSARIAL REVIEW comment"
-    word, sha, _ = verdict
+        return "no ADVERSARIAL REVIEW comment", None
+    word, sha, body, when = verdict
+    if word != "APPROVE" or (sha != head and len(sha) != 40):
+        return review_problem(word, sha, head), None
+    if base_moved(repo, pull, when):
+        return "the base branch changed after the latest review", None
+    fixes, unread = fix_lines(body)
+    if unread:
+        return f"cannot read this line of the review: {unread[0][:100]} (write 'FIX: `<file>`: <what>')", None
+    if guards := sorted(path for path in fixes if GUARDS.search(path)):
+        return f"a FIX line cannot cover a guard, it needs a new check: {', '.join(guards)}", None
+    if both := sorted(fixes & explained(body)):
+        return f"a file cannot have both a FIX and a GUARD line, it needs a new check: {', '.join(both)}", None
+    if sha == head:
+        return (f"approved, but the listed fixes are not made: {', '.join(sorted(fixes))}" if fixes else None), None
+    changes = changed_since(repo, pull, sha)
+    if changes is None:
+        return f"latest review names {sha}, the head is {head}, and git cannot redo that merge cleanly", None
+    if left := sorted(path for path, plain in changes if path not in fixes or not plain):
+        return f"latest review names {sha}, the head is {head}; changed since: {', '.join(left)}", None
+    if undone := sorted(fixes - {path for path, _ in changes}):
+        return f"approved, but the listed fixes are not made: {', '.join(undone)}", None
+    how = f"with the listed fixes: {', '.join(sorted(fixes))}" if fixes else "the changes are the same"
+    return None, f"the approval of {sha[:8]} still stands, {how}"
+
+
+def review_problem(word, sha, head):
     if not word:
         return "latest review cannot be read: its first line must be 'ADVERSARIAL REVIEW: APPROVE @ <sha>', or REQUEST_CHANGES"
     if sha != head:
@@ -404,10 +492,46 @@ def weaker_files(files):
     return {path: "; ".join(whats[:3]) + (f"; and {len(whats) - 3} more" if len(whats) > 3 else "") for path, whats in by_file.items()}
 
 
+def own_words(body):
+    """The review without quotes and fenced blocks: those repeat what someone else wrote."""
+    lines, fence = [], ""
+    for line in (body or "").splitlines():
+        mark = re.match(r"\s*(`{3,}(?!.*`)|~{3,})(.*)$", line)
+        if fence:  # only a bare mark of the same kind, at least as long, ends a block
+            if mark and mark[1].startswith(fence) and not mark[2].strip():
+                fence = ""
+        elif mark:
+            fence = mark[1]
+        elif not re.match(r"\s*>", line):
+            lines.append(line)
+    return lines
+
+
 def explained(body):
     """Files the review explains: `GUARD: <file>: <reason>`."""
-    lines = re.findall(r"^[\s>*-]*GUARD:\s*`?([^`:\s]+)`?\s*:\s*(.+)$", body or "", re.M)
-    return {path for path, reason in lines if len(reason.strip()) >= MIN_REASON}
+    found = [re.match(r"[\s*-]*GUARD:\s*`?([^`:\s]+)`?\s*:\s*(.+)$", line) for line in own_words(body)]
+    return {m[1] for m in found if m and len(m[2].strip()) >= MIN_REASON}
+
+
+def fix_lines(body):
+    """(files the author may change, lines that mention `FIX:` but cannot be read: never skip one silently)."""
+    fixes, unread, own = set(), [], own_words(body)
+    for line in (body or "").splitlines():
+        if re.search(r"\bFIX\b\W*:", line, re.I) and not re.match(r"\s*>", line):
+            match = line in own and re.match(r"[\s*-]*FIX:\s*(?:`([^`]+)`|([^`:\s]+))\s*:\s*\S", line)  # in a code block: unread
+            fixes.add(match[1] or match[2]) if match else unread.append(line.strip())
+    return fixes, unread
+
+
+def guard_state(files, verdict):
+    """(problems, notes) about checks this pull request makes weaker."""
+    reasons, problems, notes = explained(verdict[2] if verdict else ""), [], []
+    for path, what in weaker_files(files).items():
+        if path in reasons:
+            notes.append(f"weaker guard, explained by the reviewer: {path} {what}")
+        else:
+            problems.append(f"weaker guard: {path} {what} (the review needs 'GUARD: {path}: <reason>')")
+    return problems, notes
 
 
 # --- One pull request -----------------------------------------------------------------------
@@ -445,14 +569,10 @@ def judge(repo, number, rules, main_red_ok=None):
     if value := skip_variable(repo):
         problems.append(f"the repository variable {SKIP_VARIABLE} turns gates off: {value}")
     verdict = latest_verdict(pages(f"repos/{repo}/issues/{number}/comments"))
-    if problem := review_problem(pull, verdict):
-        problems.append(problem)
-    reasons = explained(verdict[2] if verdict else "")
-    for path, what in weaker_files(files).items():
-        if path in reasons:
-            notes.append(f"weaker guard, explained by the reviewer: {path} {what}")
-        else:
-            problems.append(f"weaker guard: {path} {what} (the review needs 'GUARD: {path}: <reason>')")
+    problem, note = review_state(repo, pull, verdict)
+    weaker, explained_notes = guard_state(files, verdict)
+    problems += ([problem] if problem else []) + weaker
+    notes += ([note] if note else []) + explained_notes
     if len(files) >= 3000:
         problems.append("GitHub lists only the first 3000 files, so the guards cannot be checked")
     if base == pull["base"]["repo"]["default_branch"]:
@@ -470,6 +590,19 @@ def judge(repo, number, rules, main_red_ok=None):
     return pull, problems, waiting, notes
 
 
+def check_review(repo, number):
+    pull = api(f"repos/{repo}/pulls/{number}")
+    verdict = latest_verdict(pages(f"repos/{repo}/issues/{number}/comments"))
+    problem, note = review_state(repo, pull, verdict)
+    weaker, notes = guard_state(pages(f"repos/{repo}/pulls/{number}/files"), verdict)
+    problems = ([problem] if problem else []) + weaker
+    show("not covered", problems)
+    show("note", ([note] if note else []) + notes)
+    if not problems:
+        print(f"the review covers {pull['head']['sha']}")
+    return 1 if problems else 0
+
+
 def show(title, lines):
     for line in lines:
         print(f"{title}: {line}")
@@ -478,9 +611,7 @@ def show(title, lines):
 @contextmanager
 def merge_lock(repo):
     """One merge at a time per repo on this machine. Held for the last look and the merge, not for CI."""
-    folder = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "merge-pr"
-    folder.mkdir(parents=True, exist_ok=True)
-    with open(folder / (repo.replace("/", "__") + ".lock"), "w") as handle:
+    with open(cache_folder() / (repo.replace("/", "__") + ".lock"), "w") as handle:
         fcntl.flock(handle, fcntl.LOCK_EX)
         yield
 
@@ -559,14 +690,14 @@ def audit_pull(repo, pull, rules):
         bad.append(f"expected checks did not run: {', '.join(missing)}")
     comments = pages(f"repos/{repo}/issues/{pull['number']}/comments")
     verdict = latest_verdict(comments, before=merged_at)
-    if problem := review_problem(pull, verdict):
-        bad.append(problem)
+    problem, carried = review_state(repo, pull, verdict)
+    bad += [problem] if problem else []
     reasons = explained(verdict[2] if verdict else "")
     weaker = [f"weaker guard: {path} {what}" for path, what in weaker_files(files).items() if path not in reasons]
     if merged_at >= rules.get("guard_lines_from", "9999"):
         bad += weaker
         weaker = []
-    notes = weaker + [c["body"].replace("\n\n", ": ")[:200] for c in comments if c["body"].startswith("MERGE OVERRIDE:")]
+    notes = weaker + ([carried] if carried else []) + [c["body"].replace("\n\n", ": ")[:200] for c in comments if c["body"].startswith("MERGE OVERRIDE:")]
     return bad, notes
 
 
@@ -601,6 +732,7 @@ def main():
     parser.add_argument("repo", help="OWNER/REPO")
     parser.add_argument("number", nargs="?", type=int)
     parser.add_argument("--check", action="store_true", help="report only")
+    parser.add_argument("--review", action="store_true", help="check only whether the review covers the head")
     parser.add_argument("--audit", action="store_true", help="check recent merges")
     parser.add_argument("--limit", type=int, default=20, help="merges to audit")
     parser.add_argument("--method", choices=["squash", "rebase", "merge"], default="squash")
@@ -614,6 +746,8 @@ def main():
     rules = json.loads(RULES.read_text())
     try:
         repo = api(f"repos/{args.repo}")["full_name"]  # a moved repo answers to its old name too
+        if args.review:
+            return check_review(repo, args.number)
         return audit(repo, rules, args.limit) if args.audit else merge(repo, args.number, rules, args)
     except ApiError as error:
         print(f"GitHub said no, nothing merged by this call: {error}", file=sys.stderr)
