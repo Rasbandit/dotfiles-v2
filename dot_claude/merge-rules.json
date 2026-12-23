@@ -2,6 +2,7 @@
   "guarded_owners": ["Rasbandit", "super-randomizer", "engram-app"],
   "gh_merge_ok": ["engram-app"],
   "push_to_main_ok": ["Rasbandit/dotfiles-v2", "Rasbandit/ayn-thor-setup", "Rasbandit/interview-copilot"],
+  "no_ci": ["Rasbandit/maarie-site"],
   "prose": "(\\.md|^LICENSE[^/]*|^docs/.*)$",
   "repos": {
     "super-randomizer/rando": {
