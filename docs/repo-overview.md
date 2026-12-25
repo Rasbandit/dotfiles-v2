@@ -90,5 +90,7 @@ Delta mode: only newly selected features run on update.
 ## Auto-Sync
 
 `executable_auto-add-push.sh` runs hourly via cron.
-Flow: re-add → commit → pull/rebase → apply → push.
+Flow: re-add → commit → fetch/merge → apply → push.
+Uses HTTPS with the `gh` login, never SSH, so it needs `gh auth login` on every machine.
+Auto commits are unsigned where the signer is `op-ssh-sign`: 1Password would prompt every hour.
 Also watches `~/.claude/commands`. Notifies on conflicts via `notify-send`.

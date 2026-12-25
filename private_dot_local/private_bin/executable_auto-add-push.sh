@@ -20,7 +20,7 @@ LOCAL_BRANCH="main"
 # --- Use HTTPS (gh credential helper handles auth) and never prompt: nobody is watching cron ---
 REMOTE_URL="https://github.com/Rasbandit/dotfiles-v2.git"
 git remote set-url origin "$REMOTE_URL"
-git remote set-url --push origin "$REMOTE_URL"
+git config --replace-all remote.origin.pushurl "$REMOTE_URL"  # set-url fails if there are several
 # Workstations rewrite github.com HTTPS to SSH, which makes 1Password prompt. Git uses the
 # longest match, so mapping this exact URL to itself wins, for this script only.
 export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_COUNT=1
