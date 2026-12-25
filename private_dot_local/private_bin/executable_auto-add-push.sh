@@ -17,8 +17,18 @@ trap 'rc=$?; if [ $rc -eq 0 ]; then rm -f "$FAIL_FLAG"; else date "+%F %T exit $
 REMOTE_BRANCH="origin/main"
 LOCAL_BRANCH="main"
 
-# --- Ensure correct remote URL (HTTPS — gh credential helper handles auth) ---
-git remote set-url origin https://github.com/Rasbandit/dotfiles-v2.git
+# --- Use HTTPS (gh credential helper handles auth) and never prompt: nobody is watching cron ---
+REMOTE_URL="https://github.com/Rasbandit/dotfiles-v2.git"
+git remote set-url origin "$REMOTE_URL"
+git config --replace-all remote.origin.pushurl "$REMOTE_URL"  # set-url fails if there are several
+# Workstations rewrite github.com HTTPS to SSH, which makes 1Password prompt. Git uses the
+# longest match, so mapping this exact URL to itself wins, for this script only.
+export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_COUNT=1
+export GIT_CONFIG_KEY_0="url.$REMOTE_URL.insteadOf" GIT_CONFIG_VALUE_0="$REMOTE_URL"
+# 1Password signing prompts too, so auto commits go unsigned there. On-disk keys still sign.
+if [[ "$(git config gpg.ssh.program || true)" == *op-ssh-sign ]]; then
+    export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_1=commit.gpgsign GIT_CONFIG_VALUE_1=false
+fi
 
 # Never commit on a detached HEAD or mid-merge: those commits would never be pushed.
 if [ "$(git symbolic-ref --short -q HEAD)" != "$LOCAL_BRANCH" ] || [ -e .git/MERGE_HEAD ]; then
