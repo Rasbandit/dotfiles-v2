@@ -102,7 +102,29 @@ ssh root@<host> 'docker run -d \
 ssh root@<host> 'docker ps --filter name=my-service --format "{{.Names}} {{.Status}}"'
 ```
 
+## Onboarding checklist (every new container, do not skip)
+
+A container is not done until all of these are true. Report each one.
+
+1. **XML template** exists, `<ExtraParams>` has `--restart=unless-stopped`.
+2. **Backup decision** in `/boot/config/plugins/appdata.backup/config.json` (keep a `.bak-<date>`):
+
+   | Appdata holds | `containerSettings.<name>` |
+   |---|---|
+   | Only re-downloadable data (models, caches) | `skip: "yes"` |
+   | Real data plus a large model or file | `exclude` that file or folder |
+   | A **global** pattern (e.g. `*/cache`) matches a whole mapped folder | `verifyBackup: "no"` |
+   | A live database | add a dump to the pre-backup script (FastRaid: `/mnt/cache/appdata/scripts/pre-backup-db-dumps.sh`) |
+
+3. **Run the check.** It must exit 0, and every `BIG` line needs a reason:
+   `bash ~/.claude/skills/unraid-docker/scripts/check-backup.sh <host-ip> <name>`
+4. **Monitoring:** Kuma docker monitor, plus an HTTP keyword monitor for web services. Attach both to the host's maintenance windows.
+5. **Healthcheck** if the image has none. Autoheal restarts unhealthy containers; for a data store, check its name matches `EXCLUDE` in `infra-triage/scripts/unraid-autoheal.sh`.
+6. **Document** the port and health check in `infra-triage/docs/services.md`.
+
 ## Modifying an Existing Container
+
+If you change a volume mapping, redo checklist steps 2 and 3.
 
 Two approaches: **GUI Apply** (simplest) and **CLI Recreation** (for autonomous/non-interactive sessions).
 
