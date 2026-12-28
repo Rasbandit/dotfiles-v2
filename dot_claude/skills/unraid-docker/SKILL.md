@@ -113,7 +113,7 @@ A container is not done until all of these are true. Report each one.
    |---|---|
    | Only re-downloadable data (models, caches) | `skip: "yes"` |
    | Real data plus a large model or file | `exclude` that file or folder |
-   | A **global** pattern (e.g. `*/cache`) matches a whole mapped folder | `verifyBackup: "no"` |
+   | A **global** pattern (e.g. `*/cache`) matches a whole mapped folder | add the literal mapped folder to that container's `exclude` (verification stays on) |
    | A live database | add a dump to the pre-backup script (FastRaid: `/mnt/cache/appdata/scripts/pre-backup-db-dumps.sh`) |
 
 3. **Run the check.** It must exit 0, and every `BIG` line needs a reason:
