@@ -2,6 +2,17 @@
 # check-backup.sh against a fake ssh: each case is one way a backup config passes or fails.
 T="$(cd "$(dirname "$0")/../.." && pwd)/dot_claude/skills/unraid-docker/scripts/check-backup.sh"
 S=$(mktemp -d); trap 'rm -rf "$S"' EXIT
+mkdir -p "$S/bin"
+cat > $S/bin/ssh <<'X'
+#!/bin/bash
+[ "$1" = -n ] && shift; shift
+case "$1" in
+  cat*) printf '%s' "$CFG" ;;
+  *"docker ps"*) [ "$DOCKER_DOWN" = 1 ] && { echo "Cannot connect to the Docker daemon" >&2; exit 1; }; printf '/app\t%s\n' "$SRC" ;;
+  du*) echo 2097152 ;;
+esac
+X
+chmod +x $S/bin/ssh
 bad=0
 check() { # name want-rc config source docker-down [container]
     out=$(PATH=$S/bin:$PATH CFG="$3" SRC="$4" DOCKER_DOWN="${5:-0}" bash "$T" h ${6:-} 2>&1); rc=$?
