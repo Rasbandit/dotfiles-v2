@@ -234,6 +234,8 @@ def _plain(words):
             kept.append(word)
     while kept:
         first = kept[0].rsplit("/", 1)[-1]
+        if first == "command" and kept[1:2] in (["-v"], ["-V"]):
+            return []  # asks whether a program is there, runs none
         if first == "function":
             kept = kept[2:]
         elif first in RUNNERS and "--" in kept:

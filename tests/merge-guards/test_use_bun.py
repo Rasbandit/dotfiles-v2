@@ -1,6 +1,8 @@
 """use-bun.py: npm and its like are blocked where Bun does the same."""
 import pytest
 
+from conftest import git_run
+
 SCRIPT = "executable_use-bun.py"
 
 
@@ -20,6 +22,8 @@ def run(hook):
     ("pnpm dlx serve", "bunx"),
     ("yarn", "bun install"),
     ("yarn build", "bun run build"),
+    ("pnpm -w add left-pad", "bun add"),
+    ("npm -w web run build", "bun run"),
 ])
 def test_blocks_and_names_the_bun_command(run, clone, command, instead):
     folder = clone()
@@ -62,3 +66,28 @@ def test_somebody_elses_repo_is_left_alone(run, clone):
 
 def test_odd_input_is_let_through(run, clone, hook):
     assert hook(SCRIPT, tool_input=["x"]).returncode == 0
+
+
+@pytest.mark.parametrize("command", [
+    "command -v npx", "command -v yarn && yarn --version", "command -v pnpm", "pnpm publish", "yarn publish", "pnpm view astro version",
+    "pnpm config get registry", "pnpm store prune", "pnpm add -g serve", "yarn global add serve", "npm install --location=global serve",
+    "git clone https://github.com/withastro/astro a && cd a && npm ci", 'cd "$NOT_SET" && npm ci',
+])
+def test_more_that_goes_through(run, clone, command):
+    assert run(command, clone()).returncode == 0
+
+
+def test_a_g_for_the_script_is_not_a_global_install(run, clone):
+    assert run('npm test -- -g "one name"', clone()).returncode == 2
+
+
+def test_a_repo_elsewhere_than_github_is_somebody_elses(run, clone):
+    folder = clone()
+    git_run(folder, "remote", "set-url", "origin", "https://gitlab.com/them/theirs.git")
+    assert run("npm ci", folder).returncode == 0
+
+
+def test_a_machine_without_bun_keeps_npm(hook, clone, tmp_path):
+    env = {"HOME": str(tmp_path), "PATH": "/usr/bin:/bin"}
+    done = hook(SCRIPT, env=env, tool_name="Bash", tool_input={"command": "npm ci"}, cwd=str(clone()))
+    assert done.returncode == 0
