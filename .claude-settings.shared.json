@@ -83,6 +83,12 @@
             "command": "~/.claude/hooks/guard-git.py",
             "timeout": 20,
             "statusMessage": "Checking for merges and pushes to main..."
+          },
+          {
+            "type": "command",
+            "command": "~/.claude/hooks/use-bun.py",
+            "timeout": 10,
+            "statusMessage": "Checking for npm where Bun belongs..."
           }
         ]
       }

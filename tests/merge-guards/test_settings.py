@@ -14,6 +14,7 @@ def entries(event, script):
 
 @pytest.mark.parametrize(("event", "script", "matcher", "timeout"), [
     ("PreToolUse", "guard-git.py", "Bash|Monitor", 20),
+    ("PreToolUse", "use-bun.py", "Bash|Monitor", 10),
     ("PostToolUse", "lint-edited.py", "Edit|Write|NotebookEdit", 20),
     ("Stop", "lint-edited.py", None, 600),
     ("SubagentStop", "lint-edited.py", None, 600),
